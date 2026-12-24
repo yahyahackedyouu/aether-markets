@@ -77,7 +77,7 @@ function avatarHtml(coin, extra = "") {
 
 /* ----------------------------- global state ----------------------------- */
 const state = {
-  meta: null, perf: null, models: null, field: null, live: null, research: null, cache: null,
+  meta: null, perf: null, models: null, field: null, live: null, research: null, cache: null, evolution: null,
   fieldEngine: null, universe: [], coins: {}, hzMeta: {}, hzList: [],
   selectedSymbol: "BTCUSDT", selectedHz: "15s", chartTf: "1s",
   tickers: {}, prices: {}, prevPrices: {},
@@ -139,13 +139,13 @@ function showToast(msg) {
 async function init() {
   loadTracker();
   bindNav();
-  const names = ["meta", "performance", "models", "field_models", "live", "research", "market_cache"];
-  const paths = { meta: "data/meta.json", performance: "data/performance.json", models: "data/models.json", field_models: "data/field_models.json", live: "data/live.json", research: "data/research.json", market_cache: "data/market_cache.json" };
+  const names = ["meta", "performance", "models", "field_models", "live", "research", "evolution", "market_cache"];
+  const paths = { meta: "data/meta.json", performance: "data/performance.json", models: "data/models.json", field_models: "data/field_models.json", live: "data/live.json", research: "data/research.json", evolution: "data/evolution.json", market_cache: "data/market_cache.json" };
   const res = await Promise.allSettled(names.map((n) => fetchJSON(paths[n])));
   const got = {};
   res.forEach((r, i) => { got[names[i]] = r.status === "fulfilled" ? r.value : null; if (r.status === "rejected") console.warn("AETHER data missing:", names[i], r.reason); });
   state.meta = got.meta; state.perf = got.performance; state.models = got.models; state.field = got.field_models;
-  state.live = got.live; state.research = got.research; state.cache = got.market_cache;
+  state.live = got.live; state.research = got.research; state.evolution = got.evolution; state.cache = got.market_cache;
   if (!state.meta || !state.perf || !state.field) {
     document.body.insertAdjacentHTML("afterbegin", `<div style="padding:18px 24px;background:#3b0d18;color:#fecdd3;font-family:monospace">AETHER data files are still being generated. Run the engine pipeline and reload.</div>`);
   }
@@ -164,6 +164,7 @@ async function init() {
   renderModels();
   renderPerformance();
   renderResearch();
+  renderEvolution();
   renderMethodology();
   buildHorizonBoard();
   renderAssetChips();
@@ -1015,6 +1016,10 @@ async function refreshLiveState() {
       state.live = live; renderLiveTracker(); renderStatic(); updateAllTiles(); if (state.predictions[state.selectedHz]) renderSignalDetail();
     }
   } catch (e) {}
+  try {
+    const evo = await fetchJSON("data/evolution.json");
+    if (evo?.generated_at && evo.generated_at !== state.evolution?.generated_at) { state.evolution = evo; renderEvolution(); }
+  } catch (e) {}
 }
 
 /* ----------------------------- research lab ----------------------------- */
@@ -1093,6 +1098,72 @@ function renderHypPage() {
   }).join("") : `<tr><td colspan="8" class="empty-row">No hypotheses match these filters.</td></tr>`;
   const pages = Math.max(1, Math.ceil(state.hypFiltered.length / pageSize));
   $("#hypPageInfo").textContent = `${state.hypPage + 1} / ${pages} · ${state.hypFiltered.length.toLocaleString()} hypotheses`;
+}
+
+/* ----------------------------- autonomous evolution panel ----------------------------- */
+const EVO_FAMILY = { rl_allocator: "RL-Hedge allocator", derivatives_flow: "Derivatives flow", onchain_macro: "On-chain macro", live_tracking: "Live ledger", research_scan: "Research scan" };
+function renderEvolution() {
+  const e = state.evolution; if (!e) return;
+  const by = e.db?.predictions_by_role || {}; const tb = e.db?.tables || {};
+  const last = e.last_run || {};
+  const stats = [
+    ["Live resolved", (by.live_snapshot?.resolved ?? 0).toLocaleString(), `${(by.live_snapshot?.pending ?? 0).toLocaleString()} pending`],
+    ["Shadow replay", (by.replay?.resolved ?? 0).toLocaleString(), "post-snapshot forecasts"],
+    ["SQLite predictions", (tb.predictions ?? 0).toLocaleString(), "live + replay rows"],
+    ["Paper trades", (tb.paper_trades ?? 0).toLocaleString(), "fee-aware, 24 bps"],
+    ["Hypotheses stored", (tb.hypotheses ?? 0).toLocaleString(), "FDR-audited"],
+    ["Retrain events", (tb.retrain_events ?? 0).toLocaleString(), `last ${last.cadence || "—"} · ${last.seconds ?? "—"}s`],
+  ];
+  const statsEl = $("#evoStats"); if (statsEl) statsEl.innerHTML = stats.map(([k, v, s]) => `<div class="evo-stat"><span>${k}</span><b>${v}</b><small>${s}</small></div>`).join("");
+  // retrain table
+  const rbody = $("#retrainBody"); const evs = e.retrain_events || [];
+  const rmeta = $("#retrainMeta"); if (rmeta) rmeta.textContent = last.run_id ? `${last.run_id} · ${last.n_hypotheses ?? 0} new hypotheses` : "—";
+  if (rbody) {
+    rbody.innerHTML = evs.length ? evs.slice(0, 14).map((r) => {
+      const d = r.decision || ""; const cls = (d === "promote" || d === "retain") ? "sup" : d === "demote" ? "neg" : d === "skipped_overlap" ? "skip" : "no";
+      const label = d === "skipped_overlap" ? "SKIPPED · OVERLAP" : d.toUpperCase();
+      const ts = r.created_at ? new Date(Number(r.created_at)).toISOString().slice(5, 16).replace("T", " ") : "—";
+      const delta = r.baseline_logloss != null && r.challenger_logloss != null ? r.baseline_logloss - r.challenger_logloss : null;
+      const dacc = r.baseline_acc != null && r.challenger_acc != null ? r.challenger_acc - r.baseline_acc : null;
+      return `<tr title="${esc(r.reason || "")}"><td>${ts}</td><td>${esc(r.cadence)} · ${esc(r.hz)}</td><td>${esc(r.challenger)}</td><td>${r.baseline_logloss != null ? r.baseline_logloss.toFixed(4) : "—"}</td><td>${r.challenger_logloss != null ? r.challenger_logloss.toFixed(4) : "—"}</td><td class="${delta == null ? "dim" : delta > 0 ? "pos" : "neg"}">${delta == null ? "—" : (delta >= 0 ? "+" : "") + delta.toFixed(4)}</td><td class="${dacc == null ? "dim" : dacc >= 0 ? "pos" : "neg"}">${dacc == null ? "—" : (dacc >= 0 ? "+" : "") + (dacc * 100).toFixed(2) + " pp"}</td><td><span class="verdict-pill ${cls}">${label}</span></td></tr>`;
+    }).join("") : `<tr><td colspan="8" class="empty-row">No retrain events yet.</td></tr>`;
+  }
+  // RL summary
+  const rl = e.rl || {}; const enabled = rl.enabled_cells || [];
+  const chip = $("#rlEnabledChip"); if (chip) { chip.textContent = `${enabled.length} promoted`; chip.title = enabled.join(", ") || "No cell passed the causal walk-forward gate yet"; }
+  const rsum = $("#rlSummary");
+  if (rsum) rsum.innerHTML = `<div class="rl-card"><span>Promoted live cells</span><b>${enabled.length ? esc(enabled.join(", ")) : "none yet"}</b></div><div class="rl-card"><span>Policy updates applied</span><b>${(rl.updates_total ?? 0).toLocaleString()}</b></div><div class="rl-card"><span>Champion prior</span><b>simplex + temperature</b></div><div class="rl-card"><span>Learner</span><b>exp-gradient (Hedge), prior-shrunk</b></div>`;
+  const rlBody = $("#rlTableBody");
+  if (rlBody) rlBody.innerHTML = (rl.policies || []).length ? rl.policies.map((p) => `<tr><td>${esc(p.cadence)}</td><td>${esc(p.hz)}</td><td>${p.n}</td><td>${p.updates ?? 0}</td><td>${p.enabled ? `<span class="verdict-pill sup">LIVE</span>` : `<span class="verdict-pill no">STATIC</span>`}</td></tr>`).join("") : `<tr><td colspan="5" class="empty-row">Policy registry initialising…</td></tr>`;
+  // shadow replay
+  const rp = e.shadow_replay; const rsumm = rp?.summary || null;
+  const rmetaEl = $("#replayMeta"); const rst = $("#replayStats"); const rtbody = $("#replayBody");
+  if (rsumm) {
+    const hzRows = HZ_ORDER.filter((h) => rsumm.per_hz?.[h]);
+    const nAll = hzRows.reduce((s, h) => s + rsumm.per_hz[h].n, 0);
+    const accAll = nAll ? hzRows.reduce((s, h) => s + rsumm.per_hz[h].accuracy * rsumm.per_hz[h].n, 0) / nAll : 0;
+    const balAll = nAll ? hzRows.reduce((s, h) => s + rsumm.per_hz[h].balanced_accuracy * rsumm.per_hz[h].n, 0) / nAll : 0;
+    const paper = rsumm.paper || {}; const pt = Object.values(paper).reduce((s, p) => s + (p.n_trades || 0), 0);
+    const pnet = Object.values(paper).reduce((s, p) => s + (p.total_net_pct || 0), 0);
+    const hours = ((rsumm.window_end - rsumm.window_start) / 3600000).toFixed(1);
+    if (rmetaEl) rmetaEl.textContent = `run ${rp.run_id} · ${fmtUTC(rsumm.window_start, true)} → ${fmtUTC(rsumm.window_end, true)} · every ${rsumm.step_minutes} min · post-snapshot (not live)`;
+    if (rst) rst.innerHTML = `<div class="replay-stat"><span>Resolved forecasts</span><b>${(rsumm.n_resolved || 0).toLocaleString()}</b><small>${hours} h window</small></div><div class="replay-stat"><span>Weighted raw accuracy</span><b>${pct(accAll, 2)}</b><small>across ${hzRows.length} horizons</small></div><div class="replay-stat"><span>Weighted balanced accuracy</span><b>${pct(balAll, 2)}</b><small>${pp(balAll - 0.5, 2)} vs coin flip</small></div><div class="replay-stat"><span>Paper trades · conf ≥ 0.60</span><b>${pt.toLocaleString()}</b><small>${rsumm.cost_bps} bps round trip</small></div><div class="replay-stat"><span>Sum of horizon net %</span><b class="${pnet >= 0 ? "pos" : "neg"}">${fmtSignedPct(pnet, 2)}</b><small>paper only · not live</small></div>`;
+    if (rtbody) rtbody.innerHTML = hzRows.map((hz) => {
+      const m = rsumm.per_hz[hz]; const p = paper[hz] || {};
+      return `<tr><td>${esc(state.hzMeta[hz]?.label || hz)}</td><td>${m.n.toLocaleString()}</td><td class="${m.accuracy >= m.majority_baseline ? "pos" : "neg"}">${pct(m.accuracy, 2)}</td><td>${pct(m.majority_baseline, 2)}</td><td class="${m.balanced_accuracy >= 0.5 ? "pos" : "neg"}">${pct(m.balanced_accuracy, 2)}</td><td class="${m.balanced_edge >= 0 ? "pos" : "neg"}">${pp(m.balanced_edge, 2)}</td><td>${p.n_trades ?? 0}</td><td>${p.win_rate != null ? pct(p.win_rate, 1) : "—"}</td><td class="${(p.total_net_pct || 0) >= 0 ? "pos" : "neg"}">${p.n_trades ? fmtSignedPct(p.total_net_pct, 2) : "—"}</td></tr>`;
+    }).join("");
+  } else {
+    if (rmetaEl) rmetaEl.textContent = "awaiting first shadow replay";
+    if (rst) rst.innerHTML = `<div class="empty-row">Shadow replay runs with the first evolution cycle (or every 12h).</div>`;
+  }
+  // evolution hypotheses
+  const hyps = (e.research?.hypotheses || []).slice().reverse().slice(0, 18);
+  const hbody = $("#evoHypBody"); const hmeta = $("#evoHypMeta");
+  if (hmeta) hmeta.textContent = `${e.db?.tables?.research_runs ?? 0} autonomous runs stored · ${e.db?.tables?.hypotheses ?? 0} DB hypotheses`;
+  if (hbody) hbody.innerHTML = hyps.length ? hyps.map((h) => {
+    const v = h.verdict; const pill = v === "supported" ? `<span class="verdict-pill sup">SUPPORTED</span>` : v === "contrarian" ? `<span class="verdict-pill neg">CONTRARIAN</span>` : `<span class="verdict-pill no">NOT SUPPORTED</span>`;
+    return `<tr><td class="dim">${esc((h.run_id || "").split("-")[1] || h.run_id || "—")}</td><td>${esc(h.id)}</td><td class="dim">${esc(EVO_FAMILY[h.family] || h.family)}</td><td class="wrap">${esc(h.hypothesis)}${h.scope ? `<br><span class="muted-small">${esc(h.scope)}</span>` : ""}</td><td>${h.n != null ? Number(h.n).toLocaleString() : "—"}</td><td>${esc(h.metric_label || "")}</td><td>${fmtSci(h.p_value)}</td><td>${fmtSci(h.q_value)}</td><td>${pill}</td></tr>`;
+  }).join("") : `<tr><td colspan="9" class="empty-row">No evolution hypotheses recorded yet.</td></tr>`;
 }
 
 /* ----------------------------- models section ----------------------------- */

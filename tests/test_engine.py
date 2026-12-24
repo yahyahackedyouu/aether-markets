@@ -72,6 +72,72 @@ class TestCausality(unittest.TestCase):
         max_diff = max(abs(py[k] - js[k]) for k in core)
         self.assertLess(max_diff, 2e-4, f"JS/Python feature mismatch {max_diff}: " + str({k: (py[k], js[k]) for k in core if abs(py[k] - js[k]) > 1e-4}))
 
+class TestDatabaseAndEvolution(unittest.TestCase):
+    def test_sqlite_ledger_rl_and_trades(self):
+        import tempfile
+        from engine import db as DB
+        with tempfile.TemporaryDirectory() as td:
+            conn = DB.connect(Path(td) / "test.db"); DB.init_db(conn)
+            pol = DB.ensure_rl_policy(conn, "BTCUSDT", "1m", "1m", [0.03] * 7, enabled=True)
+            self.assertEqual(pol["n_updates"], 0)
+            rec = {"id": "t-1", "symbol": "BTCUSDT", "hz": "1m", "cadence": "1m", "horizon_seconds": 60,
+                   "issued_at": 1000, "resolves_at": 61000, "issued_price": 100.0, "p_up": 0.62,
+                   "direction": "UP", "confidence": 0.62, "scaled_logits": [0.1, -0.2, 0.3, 0.0, 0.2, -0.1, 0.05]}
+            DB.save_prediction(conn, rec, "live_snapshot", now=1); conn.commit()
+            state = DB.load_live_state(conn)
+            self.assertEqual(len(state["pending"]), 1)
+            done = dict(state["pending"][0]); done.update({"resolved_at": 61000, "resolve_price": 101.0, "outcome": "UP",
+                                                           "correct": True, "actual_return": 0.01})
+            DB.save_prediction(conn, done, "live_snapshot", now=2); conn.commit()
+            self.assertEqual(DB.apply_new_resolutions_to_rl(conn), 1)
+            pol2 = DB.load_all_rl_policies(conn)[("BTCUSDT", "1m")]
+            self.assertEqual(pol2["n_updates"], 1)
+            self.assertAlmostEqual(sum(pol2["weights"]), sum(pol2["prior"]), places=9)
+            trades = DB.rebuild_paper_trades(conn, "live_snapshot", "live", 0.60, 0.0024)
+            self.assertEqual(len(trades), 1)
+            self.assertAlmostEqual(trades[0]["net"], 0.01 - 0.0024, places=9)
+            state2 = DB.load_live_state(conn)
+            self.assertEqual(len(state2["pending"]), 0); self.assertEqual(len(state2["history"]), 1)
+            conn.close()
+
+    def test_rl_hedge_weights_favor_lower_loss_expert(self):
+        from engine import rl
+        prior = [0.25, 0.25, 0.25, 0.25]
+        losses = [0.60, 0.75, 0.90, 0.65]  # expert 0 has lowest cumulative loss
+        w = rl.hedge_weights(prior, losses, 50)
+        self.assertAlmostEqual(float(w.sum()), 1.0, places=9)
+        self.assertGreater(w[0], w[2])
+        self.assertTrue((w >= 0).all())
+        # zero updates => exact prior
+        self.assertTrue((rl.hedge_weights(prior, losses, 0) == np.asarray(prior)).all())
+
+    def test_evolution_artifacts_if_present(self):
+        docs = ROOT / "docs" / "data"
+        if not (docs / "evolution.json").exists():
+            self.skipTest("evolution.json not generated yet")
+        e = json.loads((docs / "evolution.json").read_text(encoding="utf-8"))
+        for k in ("db", "rl", "retrain_events", "research", "shadow_replay"):
+            self.assertIn(k, e)
+        self.assertGreaterEqual(e["db"]["tables"]["predictions"], 1000)
+        self.assertGreaterEqual(e["db"]["tables"]["retrain_events"], 1)
+        self.assertGreaterEqual(e["db"]["tables"]["replay_runs"], 1)
+        # Replay labels must resolve strictly after issuance and contain mixed outcomes at short horizons.
+        # (Only checkable locally where the runtime SQLite ledger exists; CI validates JSON commitments.)
+        from engine import db as DB
+        if (ROOT / "data" / "aether.db").exists():
+            conn = DB.connect(ROOT / "data" / "aether.db")
+            try:
+                bad = conn.execute("SELECT COUNT(*) FROM predictions WHERE role='replay' AND resolves_at <= issued_at").fetchone()[0]
+                self.assertEqual(bad, 0, "replay rows must resolve after issuance")
+                mixed = conn.execute("SELECT COUNT(DISTINCT outcome) FROM predictions WHERE role='replay' AND hz='5m'").fetchone()[0]
+                self.assertEqual(mixed, 2, "5m replay outcomes should contain both UP and DOWN")
+            finally:
+                conn.close()
+        # No cell may be promoted on overlapping-label validation. 1h (3d/7d) audits must be skipped.
+        for ev in e["retrain_events"]:
+            if ev["cadence"] == "1h":
+                self.assertIn(ev["decision"], ("skipped_overlap", "demote"))
+
     def test_macro_backward_asof(self):
         from engine.features import attach_macro
         df = pd.DataFrame({

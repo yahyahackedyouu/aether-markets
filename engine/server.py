@@ -64,6 +64,10 @@ def live(): return _read("live.json")
 def market(): return _read("market_cache.json")
 
 
+@app.get("/api/evolution")
+def evolution(): return _read("evolution.json")
+
+
 @app.get("/api/forecast/{symbol}/{hz}")
 def forecast(symbol: str, hz: str):
     state = _read("live.json")

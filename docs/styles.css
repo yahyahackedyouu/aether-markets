@@ -463,6 +463,38 @@ canvas { display: block; }
 .pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-family: var(--font-mono); font-size: 10px; color: var(--muted); }
 .callout-card { border-color: rgba(251, 191, 36, 0.18); }
 
+/* ===================== EVOLUTION LOOP ===================== */
+.evo-section { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+.evo-banner { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 22px; padding: 20px 22px; align-items: center; }
+.evo-banner h3 { margin: 5px 0 7px; font-size: 19px; }
+.evo-banner p { color: var(--text-2); font-size: 12px; line-height: 1.6; max-width: 720px; }
+.evo-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.evo-stat { background: rgba(148,163,184,.045); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; min-width: 0; }
+.evo-stat span { display: block; font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.evo-stat b { display: block; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.evo-stat small { display: block; color: var(--muted); font-size: 9.5px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.evo-grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 16px; }
+.evo-grid > * { min-width: 0; }
+.verdict-pill.skip { color: var(--amber); background: var(--amber-dim); }
+.verdict-pill.ret { color: var(--violet); background: var(--violet-dim); }
+.rl-summary { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-bottom: 12px; }
+.rl-card { padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: rgba(148,163,184,.045); }
+.rl-card span { display: block; font-family: var(--font-mono); font-size: 8.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .07em; }
+.rl-card b { display: block; font-family: var(--font-mono); font-size: 13px; margin-top: 3px; font-weight: 500; }
+.replay-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 9px; margin-bottom: 12px; }
+.replay-stat { padding: 10px 11px; border: 1px solid var(--line); border-radius: 10px; background: rgba(148,163,184,.045); }
+.replay-stat span { display: block; font-family: var(--font-mono); font-size: 8.5px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.replay-stat b { display: block; font-family: var(--font-mono); font-size: 13px; font-weight: 500; margin-top: 3px; }
+.replay-stat small { display: block; color: var(--muted); font-size: 9.5px; margin-top: 2px; }
+@media (max-width: 1080px) {
+  .evo-banner { grid-template-columns: 1fr; }
+  .evo-grid { grid-template-columns: 1fr; }
+  .replay-stats { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 560px) {
+  .evo-stats, .rl-summary { grid-template-columns: 1fr 1fr; }
+}
+
 /* ===================== MODELS ===================== */
 .model-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 13px; }
 .model-card { position: relative; padding: 18px 17px 15px; border-radius: 15px; background: linear-gradient(160deg, rgba(19, 30, 52, 0.82), rgba(10, 17, 31, 0.8)); border: 1px solid var(--line); overflow: hidden; transition: transform .2s, border-color .2s; }

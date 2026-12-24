@@ -37,16 +37,21 @@ jobs:
           PYTHONUNBUFFERED: "1"
         run: python engine/live_cycle.py
 
-      - name: Commit refreshed live ledger
+      - name: Run autonomous evolution / research audit (every 30 minutes)
+        env:
+          PYTHONUNBUFFERED: "1"
+        run: python engine/evolve.py --if-due --interval 1800
+
+      - name: Commit refreshed live + evolution ledgers
         run: |
           git config user.name "aether-live-bot"
           git config user.email "aether-live-bot@users.noreply.github.com"
-          git add docs/data/live.json docs/data/market_cache.json
+          git add docs/data/live.json docs/data/market_cache.json docs/data/evolution.json
           if git diff --cached --quiet; then
-            echo "No live ledger changes."
+            echo "No ledger changes."
           else
             STAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-            git commit -m "chore(live): autonomous cycle ${STAMP}"
+            git commit -m "chore(live): autonomous cycle + research ${STAMP}"
             git pull --rebase --autostash origin main
             git push origin HEAD:main
           fi

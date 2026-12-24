@@ -15,9 +15,13 @@ AETHER is an autonomous, strictly out-of-sample crypto prediction platform spann
 | Frontend | Static single-page institutional dashboard (`docs/`) - vanilla ES modules, dependency-free canvas charts, custom design system |
 | Live Field Engine (browser) | Exported **CLM + QAI + DeepMLP** on 19 compact causal features across all 17 horizons. Seconds refresh every 5s from WebSocket 1s klines + live order book; minutes/hours/long refresh as candles close |
 | Server Deep Ensemble | 7 base experts on 72-75 features + per-coin convex balanced stacker, refreshed every 5 minutes by the autonomous live cycle (local scheduled task here; GitHub Actions template included) |
-| Live ledger | Exact-close resolution, snapshot cohorts (5m/15m/1h/6h buckets), live accuracy, Brier, balanced accuracy and fee-aware paper trading |
-| Research lab | 496 hypotheses in 5 families with Benjamini-Hochberg FDR control; failures kept on the record |
-| Optional API | `engine/server.py` FastAPI wrapper exposing the same JSON artifacts and `/api/forecast/{symbol}/{hz}` |
+| Live ledger | Exact-close resolution, snapshot cohorts (intraday 5m / swing 15m-1h / long 6h), live accuracy, Brier, balanced accuracy and fee-aware paper trading |
+| Persistence | **SQLite (`data/aether.db`, WAL)** as durable system of record: live forecasts, resolutions, paper trades, equity snapshots, hypotheses, retrain events, model registry, RL policies, derivatives/order-book snapshots, shadow replay |
+| Autonomous evolution | `engine/evolve.py` every 30 minutes: walk-forward RL-Hedge challenger audit -> promote/reject/demote; derivatives & on-chain hypothesis batch; live-ledger hypotheses; Benjamini-Hochberg FDR; DB + `docs/data/evolution.json` |
+| Alternative data | Binance USD-M open interest, top-trader account/position long-short ratios, taker buy/sell ratio, global long-short ratio, liquidation-cascade proxy; DeFiLlama DeFi TVL & stablecoin supply; live order-book top-20 snapshots |
+| Shadow replay | `engine/replay.py` re-scores the frozen champion every 15 minutes over post-snapshot data (2026-12-23 onward): 16k+ resolved forecasts, separate from live |
+| Research lab | 496 static hypotheses + a continuously growing evolution batch in SQLite, all with Benjamini-Hochberg FDR control |
+| Optional API | `engine/server.py` FastAPI wrapper exposing the JSON artifacts, `/api/evolution`, and `/api/forecast/{symbol}/{hz}` |
 
 ## Prediction engine
 
@@ -93,15 +97,29 @@ Research audit (`engine/research.py`): **286 / 496** hypotheses pass Benjamini-H
 
 The lab keeps failures on the record: target 90 not achieved, class-drift caveats, fee drag at short horizons, stacker disappointments and QAI limitations. See `docs/data/research.json` for all hypotheses, q-values, notebook entries and failed examples.
 
+### Autonomous evolution loop (SQLite-backed)
+
+`engine/evolve.py` runs every 30 minutes (and on demand). Each run rotates one cadence (`1m` -> `1s` -> `1h`) and performs:
+
+1. **Causal RL-Hedge walk-forward audit.** For every coin x horizon, a periodic-refit simplex stacker is fit on the first 55% of validation, then an online exponentiated-gradient (Hedge) allocator is initialized from its weights and updated prequentially on the later 45%. Cells are promoted only if (a) their horizon labels **do not overlap** the next sampled validation row (real-time label availability) and (b) log loss improves by >= 0.0004 with positive accuracy delta and cell-level p < 0.05. Overlapping labels (30m+ from the 1m validation pool; 3d/7d from the 1h pool) are explicitly skipped and **never promoted on leaky evidence**. Result so far: **0 cells promoted**; the challenger is rejected on all 1s horizons and 1m/5m/15m, skipped on overlapping cells. Policies still accumulate updates safely for future audits.
+2. **Alternative-data hypotheses.** Derivatives-flow tests use pooled Binance USD-M positioning (OI change, top-account & top-position long/short ratios, taker ratio, global long/short, liquidation-cascade proxy) with train-period sign selection and a later 45% evaluation split. On-chain-macro tests use DeFiLlama DeFi TVL and stablecoin supply changes against next-day BTC/ETH/SOL direction. These are stored per run with FDR q-values.
+3. **Live-ledger hypotheses.** Live balanced accuracy per horizon, high- vs lower-confidence hit rates, and RL-overlay vs static champion log loss are recomputed from the complete SQLite ledger each run.
+4. **Promotion/demotion audit trail.** Every decision is written to `retrain_events` and `model_registry`; only promoted cells can change live probabilities (`v1.1-rl`). The dashboard renders the full trail in the **Autonomous Evolution Loop** panel.
+5. **Shadow replay.** Every 12 hours `engine/replay.py` re-scores the frozen v1.0 champion every 15 minutes on data after the 2026-12-23 00:00 UTC training snapshot, resolving against later closes and storing paper trades with 24 bps costs. It is explicitly labelled **post-snapshot shadow replay, not live**.
+
+The live ledger is persisted in **SQLite (`data/aether.db`, WAL)** as the durable system of record (forecasts, resolutions, paper trades, equity snapshots, research runs, hypotheses, retrain events, model registry, RL policies, derivatives/order-book snapshots, replay runs). The static dashboard JSON is exported from the same state. Intraday horizons snapshot every 5 minutes so live history accumulates substantially faster than before.
+
 ## Deployment & autonomy
 
 - **Live site:** GitHub Pages serves `main /docs`: https://yahyahackedyouu.github.io/aether-markets/
 - **Browser autonomy:** every visitor gets the Live Field Engine computing all 17 horizons from the exported CLM/QAI/DeepMLP weights on live WebSocket candles and order book — no server round trip required.
 - **Server Deep Ensemble tracking:** `engine/live_cycle.py` runs on a 5-minute cycle.
   - On this deployment the available GitHub OAuth token has `repo`, `gist`, `read:org` scopes but **not** the `workflow` scope, so GitHub refuses pushes that add `.github/workflows/*`. The ready-to-use workflows are stored in `automation/github-workflows/` instead.
-  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes while the user is logged in, stores forecasts/resolutions locally, and pushes to GitHub every ~10 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
+  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes and `evolve.py --if-due --interval 1800` while the user is logged in, stores everything in SQLite, exports `live.json` + `evolution.json`, and pushes to GitHub about every 10 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
   - To switch to cloud GitHub Actions when a `workflow`-scoped token is available: `mkdir -p .github/workflows && cp automation/github-workflows/*.yml .github/workflows/`, commit, push, and delete the local task.
 - **Exchange fallback:** Binance public API is primary; Coinbase candles are a normalized fallback (neutral taker flow when unavailable). OKX spot tickers are cached in the market snapshot as a third reference venue.
+- **Derivatives & order-book capture:** every live cycle stores 5m USD-M open-interest/positioning snapshots for the six majors and top-20 spot depth snapshots for all 20 coins in SQLite. Raw liquidation feeds are not freely available here, so the lab uses an explicit liquidation-cascade proxy (price drop + OI contraction).
+- **Browser field engine & countdowns:** the deployed page streams Binance 1s/1m/1h klines and top-20 depth, computes all 17 horizons in-browser, prints live countdowns and persists local session outcomes in `localStorage`.
 
 ## Quick start
 
@@ -123,8 +141,11 @@ python engine/train.py --cadence 1s --workers 1   # memory-heavy: 1 worker
 python engine/report.py
 python engine/research.py
 
-# 4) One live cycle (writes docs/data/live.json + market_cache.json)
-python engine/live_cycle.py
+# 4) Live cycle + autonomous evolution (SQLite-backed)
+python engine/live_cycle.py              # forecasts, resolutions, DB persistence, JSON export
+python engine/evolve.py --force          # RL audit + alt-data + live hypotheses + evolution.json
+python engine/replay.py                  # post-snapshot shadow replay paper trading
+# Scheduled task runs: live_cycle every 5m; evolve --if-due every 30m; replay every 12h
 
 # 5) Local dashboard
 python -m http.server 8000 --directory docs
@@ -147,20 +168,31 @@ engine/
   train.py           chronological training + untouched test + field export
   report.py          aggregation, calibration, paper trading, target audit
   research.py        hypothesis registry + BH-FDR
-  live_cycle.py      autonomous 5-minute forecast/resolution loop
-  exchange.py        Binance primary + Coinbase fallback + market snapshot
+  live_cycle.py      autonomous 5-minute forecast/resolution loop + SQLite persistence
+  db.py              SQLite schema & helpers (predictions, trades, research, policies, snapshots)
+  rl.py              RL-style exponentiated-gradient Hedge allocator with champion prior
+  evolve.py          autonomous walk-forward retrain audit + research batch + promotion
+  altdata.py         Binance USD-M derivatives/positioning + liquidation proxy + DeFiLlama on-chain macro
+  replay.py          post-snapshot 15-minute shadow replay paper-trading ledger
+  exchange.py        Binance primary + Coinbase fallback + derivatives/depth/market snapshots
   server.py          optional FastAPI wrapper
+scripts/
+  live_daemon.ps1    scheduled task: live cycle -> evolve -> cadence-limited commit/push
 docs/
   index.html, styles.css, js/{app,field,charts}.js
-  data/              generated artifacts served statically
-tests/               causality, JS/Python parity, artifact schema/integrity
-.github/workflows/   live cycle + engine tests
+  data/              generated artifacts served statically (incl. evolution.json)
+data/macro_seed/     committed macro parquet fallback for cloud/clean checkouts
+tests/               causality, JS/Python parity, DB/RL, evolution & artifact integrity
+automation/          ready-to-copy GitHub workflow templates (workflow-scope blocked here)
 ```
 
 ## Limitations
 
 - Modest edge, if any, is fragile across regimes; transaction costs dominate short-horizon trading.
 - Second-level history is 52 days for six majors; longer-horizon sample sizes are small (~1,500 test forecasts per coin).
+- RL-Hedge did **not** pass the causal walk-forward gate on any tested cadence (rejected on non-overlapping 1s/1m cells, skipped where labels overlap), so live probabilities remain on the static champion; the allocator continues to learn offline-safe policy state for future audits.
+- Derivatives and on-chain tests use short public histories (about 41 hours of 5m positioning; daily DeFi TVL/stablecoin macro) and are exploratory; no raw liquidation feed is available from a reliable free source, so a cascade proxy is used.
+- Shadow replay is post-snapshot evidence, not live trading, and overlapping horizons share information across forecast rows.
 - Coinbase fallback supplies neutral taker flow, so order-flow features are weaker if the fallback path is active.
 - Paper trading assumes fills at candle closes and compounds full equity; real execution has latency, impact and risk controls.
 - Confidence filtering improves accuracy on small subsets but reduces coverage and is vulnerable to selection effects; FDR q-values and Wilson intervals are reported.

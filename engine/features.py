@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .config import DATA_PROCESSED, SYMBOLS
+from .config import DATA_PROCESSED, ROOT, SYMBOLS
 
 EPS = 1e-12
 
@@ -83,8 +83,11 @@ def attach_macro(df: pd.DataFrame, cadence: str) -> pd.DataFrame:
     if "symbol" not in df.columns or len(df) == 0:
         return df
     sym = str(df["symbol"].iloc[0])
+    macro_base = DATA_PROCESSED / "macro"
+    if not (macro_base / "fng.parquet").exists():
+        macro_base = ROOT / "data" / "macro_seed"
     # --- Fear & Greed (daily, timestamped 00:00 UTC) ---
-    fng_path = DATA_PROCESSED / "macro" / "fng.parquet"
+    fng_path = macro_base / "fng.parquet"
     if fng_path.exists():
         fng = pd.read_parquet(fng_path).sort_values("date")
         fng["t"] = pd.to_datetime(fng["date"], utc=True).astype("int64") // 10**6
@@ -97,7 +100,7 @@ def attach_macro(df: pd.DataFrame, cadence: str) -> pd.DataFrame:
         df.loc[valid, "fng_c"] = fng["fng_c"].to_numpy()[j[valid]]
         df.loc[valid, "fng_chg"] = fng["fng_chg"].to_numpy()[j[valid]]
     # --- Funding rates (8h) ---
-    fpath = DATA_PROCESSED / "macro" / f"funding_{sym}.parquet"
+    fpath = macro_base / f"funding_{sym}.parquet"
     if fpath.exists():
         fr = pd.read_parquet(fpath).sort_values("funding_time")
         if len(fr) > 0:

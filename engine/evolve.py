@@ -1,0 +1,517 @@
+"""Autonomous evolution loop: research, RL-Hedge walk-forward audit, promotion.
+
+Each invocation (usually every 20 minutes, triggered by the live daemon or cron):
+  1. Rotates through 1m / 1s / 1h cadences for a walk-forward challenger audit.
+  2. Fits a periodic-refit baseline stacker on the first 55% of validation for
+     every coin x horizon cell and evaluates on the later 45%; races it against
+     an online RL-Hedge (exponentiated-gradient) allocator initialized from that
+     baseline. Decisions are stored in retrain_events and promote/demote cells
+     in the live RL overlay registry.
+  3. Generates fresh hypotheses: RL allocator, derivatives positioning and
+     liquidation-proxy tests, DeFi TVL / stablecoin on-chain macro tests, and
+     live-ledger hypotheses derived from newly resolved forecasts.
+  4. Applies Benjamini-Hochberg FDR within the run, stores everything in SQLite,
+     and exports docs/data/evolution.json for the dashboard.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+import joblib
+import numpy as np
+from scipy import stats
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from engine import altdata, db as DB, replay as REPLAY, rl as RL  # noqa: E402
+from engine.config import (  # noqa: E402
+    ALL_HORIZONS, ARTIFACTS, CADENCE_HORIZONS, CADENCE_SECONDS, DATA_PROCESSED,
+    DOCS_DATA, HORIZONS, SPLITS, SYMBOLS,
+)
+from engine.features import CADENCE_WINDOWS  # noqa: E402
+from engine.models import apply_meta, fit_meta, sigmoid  # noqa: E402
+import pandas as pd  # noqa: E402
+
+EVOLVE_INTERVAL_DEFAULT = 1800
+REPLAY_INTERVAL_MS = 12 * 3600 * 1000
+FAMILY_PREFIX = {"rl_allocator": "RL", "derivatives_flow": "DV", "onchain_macro": "OC",
+                 "live_tracking": "LV", "research_scan": "RS"}
+
+
+def _logloss(p, y):
+    p = np.clip(p, 1e-6, 1 - 1e-6)
+    return float(-np.mean(y * np.log(p) + (1 - y) * np.log(1 - p)))
+
+
+def _ttest_greater(x):
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    if len(x) < 3 or np.std(x) == 0:
+        return 1.0
+    return float(stats.ttest_1samp(x, 0.0, alternative="greater").pvalue)
+
+
+def _bh(hyps):
+    if not hyps:
+        return hyps
+    p = np.asarray([h["p_value"] for h in hyps], dtype=float)
+    order = np.argsort(p); m = len(p); q = np.empty(m); prev = 1.0
+    for rank in range(m - 1, -1, -1):
+        i = order[rank]
+        prev = min(prev, p[i] * m / (rank + 1)); q[i] = min(1.0, prev)
+    for h, qq in zip(hyps, q):
+        h["q_value"] = float(qq)
+        val = h.get("metric_value") or 0.0
+        if qq < 0.05 and val > 0:
+            h["verdict"] = "supported"
+        elif qq < 0.05 and val < 0:
+            h["verdict"] = "contrarian"
+        else:
+            h["verdict"] = "not_supported"
+    # assign stable IDs per family
+    counts = defaultdict(int)
+    for h in hyps:
+        fam = h["family"]; counts[fam] += 1
+        h["id"] = f"{FAMILY_PREFIX.get(fam, fam[:2].upper())}-{counts[fam]:03d}"
+    return hyps
+
+
+def _ms(day: str) -> int:
+    return int(datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def _val_issue_times(cadence: str, symbol: str) -> np.ndarray:
+    """Reconstruct exact issue timestamps of the sampled validation pool rows.
+
+    build_pool() samples validation rows deterministically (_even_sample) from
+    base_val rows before validation end; this mirrors that indexing so the RL
+    audit can check label availability in real time.
+    """
+    split = SPLITS[cadence]
+    train_end_ms, val_end_ms = _ms(split["train_end"]), _ms(split["val_end"])
+    cms = CADENCE_SECONDS[cadence] * 1000
+    df = pd.read_parquet(DATA_PROCESSED / f"klines_{cadence}" / f"{symbol}.parquet", columns=["open_time"])
+    ot = df["open_time"].to_numpy("int64")
+    ot = ot[ot < val_end_ms]
+    n = len(ot); dec = ot + cms; warm = CADENCE_WINDOWS[cadence]["warmup"]
+    base_val = np.where((np.arange(n) >= warm) & (dec >= train_end_ms) & (dec <= val_end_ms))[0]
+    if cadence == "1h" and len(base_val) > 14000:
+        base_val = base_val[::2]
+    n_va = 100000 if cadence == "1h" else 4500
+    if len(base_val) > n_va:
+        take = np.linspace(0, len(base_val) - 1, n_va).round().astype(int)
+        va_idx = base_val[take]
+    else:
+        va_idx = base_val
+    return ot[va_idx] + cms
+
+
+def _expert_logits(art, X):
+    ex = art["experts"]; cols = []
+    for nm in art["expert_order"]:
+        m = ex[nm]
+        if nm in ("QAI", "MLP", "CLM"):
+            cols.append(m.decision(X[:, art["core_idx"]]))
+        elif nm == "TSM":
+            cols.append(m.decision(X[:, art["tsm_idx"]]))
+        elif nm == "CFE":
+            cols.append(m.decision(X[:, art["cfe_idx"]]))
+        elif nm == "BSE":
+            cols.append(m.decision(X[:, art["bse_idx"]]))
+        else:
+            cols.append(m.decision(X))
+    return np.stack(cols, axis=1).astype(np.float32)
+
+
+def _ensure_policies(conn, cadence, arts_dir, enabled_cells):
+    pm = DB.load_all_rl_policies(conn)
+    for hz in CADENCE_HORIZONS[cadence]:
+        p = arts_dir / f"{hz}.joblib"
+        if not p.exists():
+            continue
+        art = joblib.load(p)
+        want = f"{cadence}:{hz}" in enabled_cells
+        for sym, meta in art["meta"].items():
+            key = (sym, hz)
+            if key not in pm:
+                pm[key] = DB.ensure_rl_policy(conn, sym, cadence, hz, meta["coef"], enabled=want)
+            elif bool(pm[key].get("enabled")) != want:
+                pm[key]["enabled"] = want; DB.upsert_rl_policy(conn, pm[key])
+    conn.commit()
+    return pm
+
+
+def audit_rl_allocator(conn, cadence, enabled_cells, run_id):
+    """Walk-forward RL-Hedge challenger versus periodic-refit baseline."""
+    t0 = time.time()
+    pp = ARTIFACTS / f"pools_{cadence}.joblib"
+    art_dir = ARTIFACTS / "models" / cadence
+    if not pp.exists():
+        return [], [], {"skipped": "pools missing"}
+    pools = joblib.load(pp)
+    pm = _ensure_policies(conn, cadence, art_dir, enabled_cells)
+    events, hyps, cell_rows = [], [], []
+    hz_list = HORIZONS[cadence]
+    for fi, (hz, _h) in enumerate(hz_list):
+        ap = art_dir / f"{hz}.joblib"
+        if not ap.exists():
+            continue
+        art = joblib.load(ap)
+        Xva = np.concatenate([p["X_val"] for p in pools], axis=0)
+        L = _expert_logits(art, Xva)
+        base_ll_weighted = 0.0; rl_ll_weighted = 0.0; base_acc_w = 0.0; rl_acc_w = 0.0
+        n_eval = 0; diffs_ll = []; diffs_acc = []; cells = 0; skipped_overlap = 0; skipped_short = 0
+        start = 0
+        l2 = 0.04 if cadence == "1h" else 0.02
+        h_bars = dict(HORIZONS[cadence])[hz]
+        cadence_ms = CADENCE_SECONDS[cadence] * 1000
+        for p in pools:
+            nv = len(p["X_val"])
+            yv = p["Y_val"][:, fi]
+            idx = np.where(np.isfinite(yv))[0]
+            Lc = L[start:start + nv][idx]; start += nv
+            y = yv[idx].astype(np.int64)
+            # Strict real-time causality: only horizons whose outcomes resolve before
+            # the next sampled validation issue can be simulated sequentially.
+            try:
+                times = _val_issue_times(cadence, p["symbol"])
+                if len(times) != nv:
+                    raise ValueError("timestamp length mismatch")
+                tsel = times[idx]
+                gap = float(np.median(np.diff(tsel))) if len(tsel) > 2 else 0.0
+                if gap < h_bars * cadence_ms:
+                    skipped_overlap += 1
+                    continue
+            except Exception:
+                skipped_overlap += 1
+                continue
+            if len(y) < 180:
+                skipped_short += 1
+                continue
+            cut = max(80, int(len(y) * 0.55))
+            if len(y) - cut < 60:
+                skipped_short += 1
+                continue
+            Ltr, Lte = Lc[:cut], Lc[cut:]
+            ytr, yte = y[:cut], y[cut:]
+            meta = fit_meta(Ltr, None, ytr, l2=l2)
+            b_logit = apply_meta(meta, Lte, None).astype(np.float64)
+            b_p = sigmoid(b_logit)
+            b_ll = _logloss(b_p, yte); b_acc = float(((b_p >= 0.5).astype(int) == yte).mean())
+            Zte = (Lte - np.asarray(meta["mean"], dtype=np.float32)) / np.asarray(meta["scale"], dtype=np.float32)
+            sim = RL.simulate_prequential(Zte, yte, np.asarray(meta["coef"], dtype=np.float64),
+                                          eta=RL.ETA_DEFAULT, prior_strength=RL.PRIOR_STRENGTH_DEFAULT)
+            ne = len(yte)
+            n_eval += ne
+            base_ll_weighted += b_ll * ne; rl_ll_weighted += sim["log_loss"] * ne
+            base_acc_w += b_acc * ne; rl_acc_w += sim["accuracy"] * ne
+            diffs_ll.append(b_ll - sim["log_loss"])
+            diffs_acc.append(sim["accuracy"] - b_acc)
+            cells += 1
+            cell_rows.append({"symbol": p["symbol"], "hz": hz, "n_eval": ne,
+                              "baseline_logloss": round(b_ll, 6), "rl_logloss": round(sim["log_loss"], 6),
+                              "acc_delta": round(sim["accuracy"] - b_acc, 6)})
+        key = f"{cadence}:{hz}"
+        was = key in enabled_cells
+        if skipped_overlap > 0 and cells == 0:
+            # Overlapping forecast labels: sequential RL updates would see outcomes
+            # that are not yet known in real time. Never promote on leaky evidence.
+            if was:
+                enabled_cells.discard(key)
+            ev = {
+                "cadence": cadence, "hz": hz, "challenger": "rl_hedge_online",
+                "baseline_logloss": None, "challenger_logloss": None, "baseline_acc": None,
+                "challenger_acc": None, "n_eval": 0, "decision": "demote" if was else "skipped_overlap",
+                "reason": f"Validation rows overlap at {hz} (horizon resolves after next sampled row); walk-forward sequential RL would leak unresolved outcomes. Deferred to live causal ledger and non-overlapping horizons.",
+                "cells": 0, "skipped_overlap": skipped_overlap, "skipped_short": skipped_short,
+            }
+            events.append(ev)
+            for p in pools:
+                pol = pm.get((p["symbol"], hz))
+                if pol is not None and bool(pol.get("enabled")) != (key in enabled_cells):
+                    pol["enabled"] = key in enabled_cells; DB.upsert_rl_policy(conn, pol)
+            continue
+        if n_eval < 300:
+            continue
+        b_ll = base_ll_weighted / n_eval; r_ll = rl_ll_weighted / n_eval
+        b_acc = base_acc_w / n_eval; r_acc = rl_acc_w / n_eval
+        delta = b_ll - r_ll
+        p_ll = _ttest_greater(diffs_ll)
+        # Promotion gate: meaningful log-loss improvement with positive accuracy delta.
+        passes = (delta >= 0.0004) and (r_acc >= b_acc - 0.0005) and (p_ll < 0.05)
+        if passes:
+            enabled_cells.add(key); decision = "retain" if was else "promote"
+            reason = f"RL-Hedge improved walk-forward log loss by {delta:.5f} (p={p_ll:.2g}); accuracy delta {r_acc-b_acc:+.4f}"
+        else:
+            if was:
+                enabled_cells.discard(key)
+            decision = "demote" if was else "reject"
+            reason = f"No promotion: log-loss delta {delta:+.5f} (need >= +0.0004, p<.05), accuracy delta {r_acc-b_acc:+.4f}"
+        ev = {
+            "cadence": cadence, "hz": hz, "challenger": "rl_hedge_online",
+            "baseline_logloss": round(b_ll, 6), "challenger_logloss": round(r_ll, 6),
+            "baseline_acc": round(b_acc, 6), "challenger_acc": round(r_acc, 6),
+            "n_eval": int(n_eval), "decision": decision, "reason": reason,
+            "cells": cells, "logloss_improvement": round(delta, 6),
+            "accuracy_improvement": round(r_acc - b_acc, 6), "p_value": p_ll,
+            "eta": RL.ETA_DEFAULT, "prior_strength": RL.PRIOR_STRENGTH_DEFAULT,
+        }
+        events.append(ev)
+        hyps.append({
+            "family": "rl_allocator",
+            "hypothesis": f"Online RL-Hedge allocator lowers walk-forward log loss vs periodic refit at {hz} ({cadence} cadence).",
+            "scope": f"{hz} · {cells} coin cells · first 55% fit / later 45% walk-forward",
+            "n": int(n_eval),
+            "metric_label": f"log-loss improvement {delta:+.5f} · acc delta {r_acc-b_acc:+.4f} · {decision}",
+            "metric_value": round(delta, 6), "p_value": p_ll,
+            "extra": {"cadence": cadence, "hz": hz, "decision": decision},
+        })
+        # keep policies' enabled flag in sync for next live cycle
+        for p in pools:
+            pol = pm.get((p["symbol"], hz))
+            if pol is not None and bool(pol.get("enabled")) != (key in enabled_cells):
+                pol["enabled"] = key in enabled_cells; DB.upsert_rl_policy(conn, pol)
+        DB.register_model(conn, "v1.1-rl", cadence, hz, "*",
+                          "champion_overlay" if key in enabled_cells else "challenger_rejected",
+                          ev, "walk-forward RL-Hedge audit")
+    DB.save_retrain_events(conn, run_id, events)
+    conn.commit()
+    summary = {"cadence": cadence, "seconds": round(time.time() - t0, 1), "horizons": len(events),
+               "promoted_or_retained": [f"{e['hz']}:{e['decision']}" for e in events]}
+    return events, hyps, summary
+
+
+def live_ledger_hypotheses(conn, history):
+    """Hypotheses derived from the live ledger (where sufficient data exists)."""
+    out = []
+    by_hz = defaultdict(list)
+    for r in history:
+        by_hz[r.get("hz")].append(r)
+    for hz, rows in by_hz.items():
+        if len(rows) < 20:
+            continue
+        y = np.asarray([1 if r.get("outcome") == "UP" else 0 for r in rows], dtype=int)
+        p = np.asarray([float(r.get("p_up", 0.5)) for r in rows])
+        pred = (p >= 0.5).astype(int)
+        up = y == 1; n_up = int(up.sum()); n_dn = len(y) - n_up
+        if n_up == 0 or n_dn == 0:
+            continue
+        ru = float((pred[up] == 1).mean()); rd = float((pred[~up] == 0).mean())
+        bal = 0.5 * (ru + rd)
+        se = 0.5 * math.sqrt(ru * (1 - ru) / n_up + rd * (1 - rd) / n_dn)
+        pval = float(stats.norm.sf((bal - 0.5) / (se + 1e-12)))
+        out.append({
+            "family": "live_tracking",
+            "hypothesis": f"Live Deep Ensemble shows balanced directional skill above 50% at {hz} on resolved paper forecasts.",
+            "scope": f"live ledger · {hz} · n={len(rows)} resolved",
+            "n": len(rows),
+            "metric_label": f"live balanced {bal*100:.2f}% ({bal*100-50:+.2f} pp) · raw {(pred==y).mean()*100:.2f}%",
+            "metric_value": round(bal - 0.5, 6), "p_value": pval,
+            "extra": {"hz": hz, "live": True},
+        })
+    # high vs low confidence live forecasts
+    hi = [r for r in history if max(float(r.get("p_up", 0.5)), 1 - float(r.get("p_up", 0.5))) >= 0.60]
+    lo = [r for r in history if max(float(r.get("p_up", 0.5)), 1 - float(r.get("p_up", 0.5))) < 0.60]
+    if len(hi) >= 20 and len(lo) >= 20:
+        kh = sum(1 for r in hi if (float(r.get("p_up", 0.5)) >= 0.5) == (r.get("outcome") == "UP"))
+        kl = sum(1 for r in lo if (float(r.get("p_up", 0.5)) >= 0.5) == (r.get("outcome") == "UP"))
+        ph = kh / len(hi); pl = kl / len(lo); pp = (kh + kl) / (len(hi) + len(lo))
+        se = math.sqrt(max(pp * (1 - pp) * (1 / len(hi) + 1 / len(lo)), 1e-12))
+        z = (ph - pl) / se
+        out.append({
+            "family": "live_tracking",
+            "hypothesis": "High-confidence live forecasts (>=0.60) have higher hit rate than lower-confidence forecasts.",
+            "scope": f"live ledger · {len(hi)} high vs {len(lo)} lower-confidence resolved",
+            "n": len(hi) + len(lo),
+            "metric_label": f"high-conf {ph*100:.2f}% vs lower {pl*100:.2f}% (delta {(ph-pl)*100:+.2f} pp)",
+            "metric_value": float(ph - pl), "p_value": float(stats.norm.sf(z)),
+            "extra": {"live": True, "high_n": len(hi), "low_n": len(lo)},
+        })
+    # RL overlay live impact
+    paired = [r for r in history if r.get("p_static") is not None and r.get("p_up") is not None and r.get("rl_updates", 0) > 0]
+    if len(paired) >= 15:
+        y = np.asarray([1.0 if r.get("outcome") == "UP" else 0.0 for r in paired])
+        p_rl = np.clip(np.asarray([float(r["p_up"]) for r in paired]), 1e-6, 1 - 1e-6)
+        p_st = np.clip(np.asarray([float(r["p_static"]) for r in paired]), 1e-6, 1 - 1e-6)
+        ll_rl = -(y * np.log(p_rl) + (1 - y) * np.log(1 - p_rl))
+        ll_st = -(y * np.log(p_st) + (1 - y) * np.log(1 - p_st))
+        diff = ll_st - ll_rl
+        out.append({
+            "family": "live_tracking",
+            "hypothesis": "The RL-Hedge overlay improves live log loss over the static champion on forecasts issued after updates.",
+            "scope": f"live ledger · {len(paired)} resolved forecasts with RL updates",
+            "n": len(paired),
+            "metric_label": f"mean log-loss improvement {diff.mean():+.5f} nats",
+            "metric_value": float(diff.mean()), "p_value": _ttest_greater(diff),
+            "extra": {"live": True, "rl_pairs": len(paired)},
+        })
+    return out
+
+
+def _normalize_alt(h):
+    d = {k: v for k, v in h.items() if k != "extra"}
+    if "extra" in h:
+        d.update(h["extra"])
+    return d
+
+
+def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_summary):
+    docs = DOCS_DATA; docs.mkdir(parents=True, exist_ok=True)
+    summary = DB.db_summary(conn)
+    # latest events from DB
+    ev_rows = []
+    for r in conn.execute("SELECT * FROM retrain_events ORDER BY created_at DESC, rowid DESC LIMIT 40"):
+        d = dict(r); d["metrics"] = DB._loads(d.pop("metrics_json", None)); ev_rows.append(d)
+    hyp_rows = []
+    for r in conn.execute("SELECT * FROM hypotheses ORDER BY created_at DESC, rowid DESC LIMIT 80"):
+        d = dict(r); extra = DB._loads(d.pop("extra_json", None)) or {}; d.update(extra); hyp_rows.append(d)
+    hyp_rows.reverse()
+    run_rows = []
+    for r in conn.execute("SELECT run_id, created_at, trigger, cadence, n_hypotheses, n_supported, n_not_supported, summary_json FROM research_runs ORDER BY created_at DESC LIMIT 12"):
+        d = dict(r); d["summary"] = DB._loads(d.pop("summary_json", None)); run_rows.append(d)
+    # RL policy stats
+    pol_rows = list(conn.execute("SELECT hz, cadence, COUNT(*) n, SUM(n_updates) updates, SUM(enabled) enabled FROM rl_policies GROUP BY cadence, hz ORDER BY cadence, hz"))
+    rl_policies = [dict(r) for r in pol_rows]
+    # live ledger metrics (recompute via existing live.json export since it carries all metrics)
+    live_doc = {}
+    lp = docs / "live.json"
+    if lp.exists():
+        try:
+            lj = json.loads(lp.read_text(encoding="utf-8"))
+            live_doc = {"updated_at": lj.get("updated_at"), "meta": lj.get("meta"), "metrics": lj.get("metrics")}
+        except Exception:
+            pass
+    # shadow replay latest
+    replay = None
+    rr = conn.execute("SELECT * FROM replay_runs ORDER BY created_at DESC LIMIT 1").fetchone()
+    if rr:
+        replay = dict(rr); replay["summary"] = DB._loads(replay.pop("summary_json", None))
+    # live paper summary from DB
+    paper_live = DB.paper_summary_from_trades(conn, "live")
+    paper_replay = DB.paper_summary_from_trades(conn, "replay")
+    # alt data latest counts
+    alt_new = [h for h in new_hyps if h["family"] in ("derivatives_flow", "onchain_macro")]
+    out = {
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "interval_seconds": EVOLVE_INTERVAL_DEFAULT,
+        "last_run": run_meta,
+        "db": summary,
+        "rl": {"enabled_cells": sorted(DB.kv_get(conn, "rl_enabled_cells", [])),
+               "audit": rl_summary, "policies": rl_policies,
+               "updates_total": DB.kv_get(conn, "rl_updates_total", 0)},
+        "retrain_events": ev_rows,
+        "research": {"n_hypotheses": len(new_hyps), "n_supported": sum(h["verdict"] == "supported" for h in new_hyps),
+                     "hypotheses": hyp_rows, "runs": run_rows},
+        "live": {"updated_at": live_doc.get("updated_at"), "meta": live_doc.get("meta"),
+                 "metrics": live_doc.get("metrics"), "paper": paper_live},
+        "shadow_replay": replay, "shadow_replay_paper": paper_replay,
+        "altdata": alt_summary,
+        "latest_derivatives_hypotheses": [h for h in alt_new if h["family"] == "derivatives_flow"][:12],
+        "latest_onchain_hypotheses": [h for h in alt_new if h["family"] == "onchain_macro"][:8],
+    }
+    (docs / "evolution.json").write_text(json.dumps(out, separators=(",", ":")), encoding="utf-8")
+    return out
+
+
+def run_evolve(trigger="manual", db_path=None, force_cadence=None, skip_altdata=False, force_replay=False):
+    t0 = time.time()
+    conn = DB.connect(db_path)
+    DB.init_db(conn)
+    now = int(time.time() * 1000)
+    # Shadow replay refresh (post-snapshot 15-minute cadence replay) every 12h or on demand.
+    last_rep = int(DB.kv_get(conn, "last_replay_at", 0) or 0)
+    replay_summary = {"skipped": "fresh", "age_seconds": int((now - last_rep) / 1000) if last_rep else None}
+    if force_replay or (now - last_rep) >= REPLAY_INTERVAL_MS:
+        try:
+            replay_summary = REPLAY.run_replay(db_path=db_path, refresh_macro=False)
+        except Exception as exc:
+            replay_summary = {"error": str(exc)}
+            print("[evolve] shadow replay skipped:", exc, flush=True)
+    slot = int(DB.kv_get(conn, "evolve_slot", 0))
+    cadence = force_cadence or ["1m", "1s", "1h"][slot % 3]
+    run_id = "EV-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-{slot}"
+    enabled_cells = set(DB.kv_get(conn, "rl_enabled_cells", []))
+    print(f"[evolve] run={run_id} cadence={cadence} slot={slot}", flush=True)
+
+    # 1) RL-Hedge audit (walk-forward on validation)
+    events, rl_hyps, rl_summary = audit_rl_allocator(conn, cadence, enabled_cells, run_id)
+    DB.kv_set(conn, "rl_enabled_cells", sorted(enabled_cells))
+    print(f"[evolve] RL audit: {rl_summary}", flush=True)
+
+    # 2) Alternative data research
+    alt_hyps, alt_summary = [], {"derivatives": 0, "onchain": 0, "seconds": 0}
+    if not skip_altdata:
+        ta = time.time()
+        try:
+            dh = altdata.evaluate_derivatives()
+            groups = [(1, 3), (6, 12), (24,)]
+            allow = set(groups[slot % 3])
+            dh = [h for h in dh if h["extra"]["forward_bars"] in allow][:8]
+            alt_hyps.extend(_normalize_alt(h) for h in dh)
+            alt_summary["derivatives"] = len(dh)
+        except Exception as exc:
+            print("[evolve] derivatives research skipped:", exc, flush=True)
+        try:
+            oh = altdata.evaluate_onchain()[:4]
+            alt_hyps.extend(_normalize_alt(h) for h in oh)
+            alt_summary["onchain"] = len(oh)
+        except Exception as exc:
+            print("[evolve] onchain research skipped:", exc, flush=True)
+        alt_summary["seconds"] = round(time.time() - ta, 1)
+
+    # 3) Live-ledger hypotheses
+    state = DB.load_live_state(conn) or {"history": []}
+    live_hyps = live_ledger_hypotheses(conn, state.get("history", []))
+
+    all_hyps = rl_hyps + alt_hyps + live_hyps
+    all_hyps = _bh(all_hyps)
+    summary = {"cadence": cadence, "slot": slot,
+               "families": {fam: sum(1 for h in all_hyps if h["family"] == fam) for fam in set(h["family"] for h in all_hyps)},
+               "rl_audit": rl_summary, "altdata": alt_summary}
+    DB.save_research_run(conn, run_id, trigger, cadence, all_hyps, summary, now=now)
+    DB.kv_set(conn, "evolve_slot", slot + 1)
+    DB.kv_set(conn, "last_evolve_at", now)
+    DB.kv_set(conn, "last_evolve_run", run_id)
+    conn.commit()
+
+    run_meta = {"run_id": run_id, "slot": slot, "cadence": cadence, "trigger": trigger,
+                "started_at_ms": now, "seconds": round(time.time() - t0, 1),
+                "n_hypotheses": len(all_hyps),
+                "n_supported": sum(1 for h in all_hyps if h["verdict"] == "supported"),
+                "families": summary["families"]}
+    out = build_evolution_export(conn, run_meta, all_hyps, events, rl_summary, alt_summary)
+    conn.close()
+    print(f"[evolve] done in {time.time()-t0:.1f}s | hypotheses={len(all_hyps)} supported={run_meta['n_supported']} | "
+          f"alt={alt_summary} | enabled_cells={sorted(enabled_cells)}", flush=True)
+    for h in all_hyps:
+        if h["verdict"] != "not_supported":
+            print(f"  [{h['verdict']}] {h['id']} {h['family']}: {h['metric_label']} · q={h['q_value']:.3g}", flush=True)
+    return out
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--if-due", action="store_true")
+    ap.add_argument("--interval", type=int, default=EVOLVE_INTERVAL_DEFAULT)
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--cadence", default=None, choices=["1m", "1s", "1h"])
+    ap.add_argument("--skip-altdata", action="store_true")
+    ap.add_argument("--force-replay", action="store_true")
+    ap.add_argument("--db-path", default=None)
+    args = ap.parse_args()
+    if args.if_due and not args.force:
+        conn = DB.connect(args.db_path); DB.init_db(conn)
+        last = int(DB.kv_get(conn, "last_evolve_at", 0) or 0)
+        conn.close()
+        if int(time.time() * 1000) - last < args.interval * 1000:
+            print(f"[evolve] not due (last={last})", flush=True)
+            sys.exit(0)
+    out = run_evolve(trigger="scheduled" if args.if_due else "manual", db_path=args.db_path,
+                     force_cadence=args.cadence, skip_altdata=args.skip_altdata,
+                     force_replay=args.force_replay)

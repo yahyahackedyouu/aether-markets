@@ -10,7 +10,7 @@ DOCS = ROOT / "docs" / "data"
 
 
 def main():
-    required = ["meta.json", "performance.json", "models.json", "field_models.json", "research.json", "live.json", "market_cache.json"]
+    required = ["meta.json", "performance.json", "models.json", "field_models.json", "research.json", "live.json", "evolution.json", "market_cache.json"]
     missing = [f for f in required if not (DOCS / f).exists()]
     if missing:
         print("Missing required artifacts:", missing)
@@ -19,10 +19,17 @@ def main():
     meta = json.loads((DOCS / "meta.json").read_text(encoding="utf-8"))
     research = json.loads((DOCS / "research.json").read_text(encoding="utf-8"))
     live = json.loads((DOCS / "live.json").read_text(encoding="utf-8"))
+    evo = json.loads((DOCS / "evolution.json").read_text(encoding="utf-8"))
     assert not perf["target"]["achieved"], "90% target cannot be marked achieved without evidence"
     assert perf["summary"]["cells_evaluated"] == meta["counts"]["cells"]
     assert research["n_hypotheses"] == len(research["hypotheses"]) > 300
     assert isinstance(live.get("latest"), dict) and len(live["latest"]) > 0
+    assert evo["db"]["tables"]["predictions"] >= 1000, "SQLite-backed ledger should hold live + replay predictions"
+    assert evo["db"]["tables"]["retrain_events"] >= 1, "evolution loop should have recorded retrain decisions"
+    assert evo["db"]["tables"]["replay_runs"] >= 1, "shadow replay should have at least one run"
+    for ev in evo["retrain_events"]:
+        if ev.get("cadence") == "1h":
+            assert ev.get("decision") in ("skipped_overlap", "demote"), "overlapping 1h horizons must never be promoted on leaky validation"
     for hz, row in perf["horizons"].items():
         assert row["n"] == sum(1 for _ in [0]) or row["n"] > 0
         assert 0.3 < row["accuracy"] < 0.7, f"implausible accuracy {hz}: {row['accuracy']} — check for leakage"

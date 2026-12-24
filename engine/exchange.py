@@ -12,6 +12,7 @@ import pandas as pd
 import requests
 
 BINANCE = "https://api.binance.com"
+BINANCE_FAPI = "https://fapi.binance.com"
 COINBASE = "https://api.exchange.coinbase.com"
 UA = {"User-Agent": "AetherMarkets/1.0 (+https://github.com/yahyahackedyouu/aether-markets)"}
 COLS = ["open_time", "open", "high", "low", "close", "volume", "close_time",
@@ -169,6 +170,67 @@ def fetch_close_range(symbol: str, interval: str, start_open_ms: int, end_open_m
         except Exception:
             continue
     return {}, prefer
+
+
+def fetch_derivatives_snapshot(symbol: str, session=None) -> dict:
+    """Latest Binance USD-M futures positioning snapshot (5m period endpoints)."""
+    s = session or _session()
+    out = {}
+    jobs = [
+        ("oi", f"{BINANCE_FAPI}/futures/data/openInterestHist"),
+        ("acct", f"{BINANCE_FAPI}/futures/data/topLongShortAccountRatio"),
+        ("pos", f"{BINANCE_FAPI}/futures/data/topLongShortPositionRatio"),
+        ("taker", f"{BINANCE_FAPI}/futures/data/takerlongshortRatio"),
+        ("glob", f"{BINANCE_FAPI}/futures/data/globalLongShortAccountRatio"),
+    ]
+    for key, url in jobs:
+        try:
+            r = s.get(url, params={"symbol": symbol, "period": "5m", "limit": 1}, timeout=12)
+            if r.status_code != 200:
+                continue
+            rows = r.json()
+            if not rows:
+                continue
+            x = rows[-1]
+            if key == "oi":
+                out["open_interest"] = float(x.get("sumOpenInterest", 0) or 0)
+                out["oi_value"] = float(x.get("sumOpenInterestValue", 0) or 0)
+                out["ts"] = int(x.get("timestamp", 0) or 0)
+            elif key == "acct":
+                out["top_account_long"] = float(x.get("longAccount", 0) or 0)
+                out["long_short_ratio"] = float(x.get("longShortRatio", 0) or 0)
+            elif key == "pos":
+                out["top_position_ratio"] = float(x.get("longShortRatio", 0) or 0)
+            elif key == "taker":
+                out["taker_ratio"] = float(x.get("buySellRatio", 0) or 0)
+            elif key == "glob":
+                out["global_long_short"] = float(x.get("longShortRatio", 0) or 0)
+        except Exception:
+            continue
+    return out
+
+
+def fetch_orderbook_snapshot(symbol: str, session=None) -> dict:
+    """Top-20 Binance spot order book liquidity snapshot."""
+    s = session or _session()
+    try:
+        r = s.get(f"{BINANCE}/api/v3/depth", params={"symbol": symbol, "limit": 20}, timeout=12)
+        if r.status_code != 200:
+            return {}
+        j = r.json()
+        bids = [(float(p), float(q)) for p, q in j.get("bids", [])]
+        asks = [(float(p), float(q)) for p, q in j.get("asks", [])]
+        if not bids or not asks:
+            return {}
+        bq = sum(q for _, q in bids); aq = sum(q for _, q in asks)
+        bn = sum(p * q for p, q in bids); an = sum(p * q for p, q in asks)
+        bb, ba = bids[0][0], asks[0][0]
+        return {"bid_qty": bq, "ask_qty": aq, "imbalance": (bq - aq) / (bq + aq + 1e-12),
+                "notional_imbalance": (bn - an) / (bn + an + 1e-12),
+                "spread_bps": (ba - bb) / ((ba + bb) / 2.0) * 10000.0,
+                "best_bid": bb, "best_ask": ba}
+    except Exception:
+        return {}
 
 
 def fetch_market_snapshot(symbols: list[str], session=None) -> dict:

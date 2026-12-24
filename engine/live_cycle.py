@@ -26,18 +26,24 @@ import pandas as pd
 from scipy import stats
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from engine import db as DB  # noqa: E402
+from engine import rl as RL  # noqa: E402
 from engine.config import (  # noqa: E402
     ALL_HORIZONS, ARTIFACTS, COIN_META, DOCS_DATA, FEE_BPS, HORIZON_SECONDS,
-    SYMBOLS, SLIPPAGE_BPS,
+    SECOND_SYMBOLS, SYMBOLS, SLIPPAGE_BPS,
 )
-from engine.exchange import fetch_close_range, fetch_latest_klines, fetch_market_snapshot
+from engine.exchange import (
+    fetch_close_range, fetch_derivatives_snapshot, fetch_latest_klines,
+    fetch_market_snapshot, fetch_orderbook_snapshot,
+)
 from engine.features import attach_macro, compute_features
 from engine.models import apply_meta, sigmoid
 
 COST = 2.0 * (FEE_BPS + SLIPPAGE_BPS) / 10_000.0
 LIVE_PATH = DOCS_DATA / "live.json"
 CACHE_PATH = DOCS_DATA / "market_cache.json"
-HISTORY_CAP = 1800
+HISTORY_CAP = 2000  # JSON export cap; SQLite retains the complete ledger
+PENDING_EXPORT_CAP = 6000
 
 
 def now_ms() -> int:
@@ -89,17 +95,19 @@ def drivers_for(art, row, p_up):
 
 
 def snapshot_bucket(hz: str) -> int:
+    """Cohort cadence. Intraday horizons snapshot every 5 minutes (matching the
+    live cycle) to accumulate substantial resolved paper-trading history."""
     h = HORIZON_SECONDS[hz]
-    if h <= 300:
+    if h <= 3600:
         return 300
-    if h <= 1800:
+    if h <= 14400:
         return 900
     if h <= 86400:
         return 3600
     return 21600
 
 
-def predict_symbol(symbol: str, arts: dict, snapshot: dict, session=None, now: int | None = None):
+def predict_symbol(symbol: str, arts: dict, snapshot: dict, session=None, now: int | None = None, rl_policies: dict | None = None):
     """Return list of latest prediction dicts for one symbol (12 horizons)."""
     obs = []
     dfs = {}
@@ -143,9 +151,20 @@ def predict_symbol(symbol: str, arts: dict, snapshot: dict, session=None, now: i
             meta = art["meta"].get(symbol)
             if meta is None:
                 continue
-            ctx = X[last:last + 1][:, art["ctx_idx"]]
-            logit = float(apply_meta(meta, logits, ctx)[0])
-            p_up = float(sigmoid(logit))
+            logit_static = float(apply_meta(meta, logits, None)[0])
+            # Standardized expert logits are the RL-Hedge policy state (validation-scaled).
+            mean = np.asarray(meta["mean"], dtype=np.float32)
+            scale = np.asarray(meta["scale"], dtype=np.float32)
+            scaled = ((logits[0] - mean) / scale).astype(np.float32)
+            pol = (rl_policies or {}).get((symbol, hz))
+            rl_used = bool(pol and pol.get("enabled") and pol.get("n_updates", 0) > 0 and len(pol.get("weights", [])) == len(scaled))
+            if rl_used:
+                logit_use = float(np.dot(scaled, np.asarray(pol["weights"], dtype=np.float32)))
+            else:
+                logit_use = logit_static
+            p_static = float(sigmoid(logit_static))
+            p_up = float(sigmoid(logit_use))
+            model_version = "v1.1-rl" if rl_used else "v1.0"
             direction = "UP" if p_up >= 0.5 else "DOWN"
             conf = max(p_up, 1.0 - p_up)
             resolves_at = issued_at + h * 1000
@@ -155,12 +174,17 @@ def predict_symbol(symbol: str, arts: dict, snapshot: dict, session=None, now: i
             rec = {
                 "id": f"{symbol}-{hz}-{issued_at}",
                 "symbol": symbol, "name": name, "base": base, "exchange": ex_name,
+                "cadence": "1m" if interval == "1m" else "1h",
                 "hz": hz, "horizon_seconds": h,
                 "issued_at": issued_at, "resolves_at": resolves_at,
-                "issued_price": close, "p_up": round(p_up, 5),
+                "issued_price": close, "p_up": round(p_up, 5), "p_static": round(p_static, 5),
                 "direction": direction, "confidence": round(conf, 5),
                 "sigma_move_bps": round(vol * math.sqrt(h_bars) * 10_000.0, 2),
-                "model": "AETHER Deep Ensemble v1",
+                "model": f"AETHER Deep Ensemble {model_version}",
+                "model_version": model_version,
+                "scaled_logits": [round(float(x), 5) for x in scaled],
+                "rl_weights": ([round(float(x), 5) for x in pol["weights"]] if rl_used else None),
+                "rl_updates": int(pol["n_updates"]) if pol else 0,
                 "drivers": drivers_for(art, X[last], p_up),
                 "regime": {
                     "vol_ratio": round(feats.get("vol_ratio", 0.0), 3),
@@ -243,7 +267,6 @@ def compute_live_metrics(history: list[dict]) -> dict:
             curve = []
             for i, (t, net, _, _) in enumerate(trades):
                 curve.append({"t": int(t), "eq": round(float(eq[i]), 5)})
-                peak_i = max(peak[i], 1e-9)
             paper.update({
                 "win_rate": float((tr > 0).mean()), "avg_net_bps": float(tr.mean() * 1e4),
                 "total_net_pct": float((eq[-1] - 1) * 100.0),
@@ -254,7 +277,7 @@ def compute_live_metrics(history: list[dict]) -> dict:
     return out
 
 
-def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
+def run_cycle(docs_data: Path | None = None, offline_test: bool = False, db_path=None):
     global LIVE_PATH, CACHE_PATH
     if docs_data is not None:
         LIVE_PATH = docs_data / "live.json"
@@ -264,18 +287,50 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
     arts = load_artifacts()
     if not arts["1m"]:
         raise RuntimeError("No trained artifacts found. Run engine.train first.")
-    if LIVE_PATH.exists():
-        try:
-            state = json.loads(LIVE_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            state = {}
+
+    conn = DB.connect(db_path)
+    DB.init_db(conn)
+    db_state = DB.load_live_state(conn)
+    from_db = db_state is not None
+    if from_db:
+        state = db_state
+        state["meta"] = DB.kv_get(conn, "live_meta", {"created_at": now, "cycles": 0, "created_at_ms": now})
     else:
-        state = {}
+        if LIVE_PATH.exists():
+            try:
+                state = json.loads(LIVE_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                state = {}
+        else:
+            state = {}
+        state.setdefault("meta", {"created_at": now, "cycles": 0})
     state.setdefault("latest", {})
     state.setdefault("pending", [])
     state.setdefault("history", [])
-    state.setdefault("meta", {"created_at": now, "cycles": 0})
+    state.setdefault("metrics", {})
+    state["meta"].setdefault("created_at", now)
 
+    # --- RL-Hedge policy registry (champion weights as prior; enabled only for promoted cells) ---
+    enabled_cells = set(DB.kv_get(conn, "rl_enabled_cells", []))
+    policy_map = DB.load_all_rl_policies(conn)
+    policy_changed = False
+    for cadence in ("1m", "1h"):
+        for hz, art in arts[cadence].items():
+            want_enabled = f"{cadence}:{hz}" in enabled_cells
+            for sym, meta in art["meta"].items():
+                key = (sym, hz)
+                if key not in policy_map:
+                    policy_map[key] = DB.ensure_rl_policy(conn, sym, cadence, hz, meta["coef"], enabled=want_enabled)
+                    policy_changed = True
+                elif bool(policy_map[key].get("enabled")) != want_enabled:
+                    policy_map[key]["enabled"] = want_enabled
+                    DB.upsert_rl_policy(conn, policy_map[key])
+                    policy_changed = True
+    if policy_changed:
+        conn.commit()
+
+    # --- Market, derivatives and order-book snapshots ---
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     mark = fetch_market_snapshot(SYMBOLS)
     CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
     CACHE_PATH.write_text(json.dumps({
@@ -286,12 +341,33 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
         "universe": [{"symbol": s, "name": COIN_META[s][0], "base": COIN_META[s][1]} for s in SYMBOLS],
     }, separators=(",", ":")), encoding="utf-8")
 
+    deriv, books = {}, {}
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        fd = {ex.submit(fetch_derivatives_snapshot, s): s for s in SECOND_SYMBOLS}
+        fb = {ex.submit(fetch_orderbook_snapshot, s): s for s in SYMBOLS}
+        for fut in as_completed(fd):
+            try:
+                deriv[fd[fut]] = fut.result()
+            except Exception:
+                pass
+        for fut in as_completed(fb):
+            try:
+                books[fb[fut]] = fut.result()
+            except Exception:
+                pass
+    for sym, d in deriv.items():
+        fr = ((mark.get("funding") or {}).get(sym) or {}).get("fundingRate")
+        if fr is not None:
+            d["funding_rate"] = fr
+    DB.save_derivatives_snapshots(conn, now, deriv)
+    DB.save_orderbook_snapshots(conn, now, books)
+    conn.commit()
+
     all_new = []
     ok_symbols = 0
-    from concurrent.futures import ThreadPoolExecutor, as_completed
     results = {}
     with ThreadPoolExecutor(max_workers=4) as ex:
-        futs = {ex.submit(predict_symbol, sym, arts, mark, None, now): sym for sym in SYMBOLS}
+        futs = {ex.submit(predict_symbol, sym, arts, mark, None, now, policy_map): sym for sym in SYMBOLS}
         for fut in as_completed(futs):
             sym = futs[fut]
             try:
@@ -307,11 +383,8 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
 
     pending = state["pending"]
     history = state["history"]
-    # Snapshot cohorts (bounded frequency); latest map always refreshed.
+    hist_keys = {(h["symbol"], h["hz"], h.get("issued_at", 0) // snapshot_bucket(h["hz"])) for h in history}
     pending_keys = {(p["symbol"], p["hz"], p["issued_at"] // snapshot_bucket(p["hz"])) for p in pending}
-    hist_keys = set()
-    for h in history[-800:]:
-        hist_keys.add((h["symbol"], h["hz"], h.get("issued_at", 0) // snapshot_bucket(h["hz"])))
     added = 0
     for rec in all_new:
         state["latest"].setdefault(rec["symbol"], {})[rec["hz"]] = rec
@@ -324,7 +397,7 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
         pending.append(item)
         added += 1
 
-    # Resolve matured cohorts against exact historical closes.
+    # --- Resolve matured cohorts against exact historical closes ---
     now2 = now_ms()
     due = [p for p in pending if p["resolves_at"] <= now2]
     still_pending = [p for p in pending if p["resolves_at"] > now2]
@@ -332,7 +405,7 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
     for p in due:
         interval = "1m" if p["horizon_seconds"] < 259200 else "1h"
         due_groups.setdefault((p["symbol"], interval), []).append(p)
-    resolved_count = 0
+    newly_resolved = []
     unresolved_due = []
 
     def _resolve_group(sym, interval, group):
@@ -362,33 +435,75 @@ def run_cycle(docs_data: Path | None = None, offline_test: bool = False):
         for fut in as_completed(futs):
             try:
                 rows, left = fut.result()
-                history.extend(rows); unresolved_due.extend(left); resolved_count += len(rows)
+                history.extend(rows); newly_resolved.extend(rows); unresolved_due.extend(left)
             except Exception as exc:
                 print(f"  [warn] resolution: {exc}", flush=True)
     pending = still_pending + unresolved_due
     history.sort(key=lambda r: (r.get("resolves_at", 0), r["symbol"], r["hz"]))
-    if len(history) > HISTORY_CAP:
-        history = history[-HISTORY_CAP:]
-    state["pending"] = pending
-    state["history"] = history
-    state["metrics"] = compute_live_metrics(history)
-    state["version"] = "1.0"
-    state["updated_at"] = datetime.now(timezone.utc).isoformat()
+    resolved_count = len(newly_resolved)
+
+    # --- Compute metrics on the complete ledger, persist, update RL policies ---
+    metrics_all = compute_live_metrics(history)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    state["metrics"] = metrics_all
+    state["version"] = "1.1"
+    state["updated_at"] = now_iso
     state["updated_at_ms"] = now2
     state["meta"]["cycles"] = int(state["meta"].get("cycles", 0)) + 1
     state["meta"]["last_cycle_seconds"] = round(time.time() - t0, 2)
     state["meta"]["symbols_ok"] = ok_symbols
     state["meta"]["new_snapshots"] = added
+    state["meta"]["new_forecasts"] = len(all_new)
     state["meta"]["resolved_this_cycle"] = resolved_count
     state["meta"]["pending"] = len(pending)
     state["meta"]["history"] = len(history)
     state["meta"]["exchange"] = all_new[0]["exchange"] if all_new else "n/a"
     state["meta"]["horizons_server"] = [h for h in ALL_HORIZONS if h not in ("5s", "10s", "15s", "30s", "60s")]
+    state["meta"]["storage"] = "SQLite + exported JSON"
+    current_model = "v1.1-rl" if enabled_cells else "v1.0"
+    state["meta"]["model_version"] = current_model
+
+    DB.save_latest(conn, state["latest"], now2)
+    for rec in pending:
+        DB.save_prediction(conn, rec, role="live_snapshot", now=now2)
+    to_save_hist = history if not from_db else newly_resolved
+    for rec in to_save_hist:
+        DB.save_prediction(conn, rec, role="live_snapshot", now=now2)
+    conn.commit()
+    DB.rebuild_paper_trades(conn, role="live_snapshot", mode="live", threshold=0.60, cost=COST)
+    for hz, m in metrics_all.items():
+        if m.get("metrics", {}).get("n", 0) > 0:
+            DB.record_equity_snapshot(conn, now2, current_model, hz, m["metrics"], m.get("paper", {}), mode="live")
+    rl_updated = DB.apply_new_resolutions_to_rl(conn, current_model)
+    state["meta"]["rl"] = {
+        "enabled_cells": sorted(enabled_cells), "policies": len(policy_map),
+        "policy_updates_total": DB.kv_get(conn, "rl_updates_total", 0) + rl_updated,
+        "policy_updates_last_cycle": rl_updated,
+    }
+    DB.kv_set(conn, "rl_updates_total", state["meta"]["rl"]["policy_updates_total"])
+    DB.kv_set(conn, "live_meta", state["meta"])
+    DB.kv_set(conn, "last_live_cycle_at", now2)
+    conn.commit()
+    try:
+        state["meta"]["db_counts"] = DB.db_summary(conn)["tables"]
+    except Exception:
+        pass
+
+    # --- Export bounded JSON for the static dashboard (DB keeps the full ledger) ---
+    full_history_count = len(history)
+    export_pending = sorted(pending, key=lambda r: (r.get("resolves_at", 0), r["symbol"], r["hz"]))[:PENDING_EXPORT_CAP]
+    state["pending"] = export_pending
+    state["history"] = history[-HISTORY_CAP:]
+    state["meta"]["pending_total"] = len(pending)
+    state["meta"]["history_total"] = full_history_count
     LIVE_PATH.write_text(json.dumps(state, separators=(",", ":")), encoding="utf-8")
+    conn.close()
+
     print(f"[live] cycle done in {time.time()-t0:.1f}s | ok={ok_symbols} new={len(all_new)} "
-          f"snapshots+={added} pending={len(pending)} resolved+={resolved_count} history={len(history)}", flush=True)
+          f"snapshots+={added} pending={len(pending)} resolved+={resolved_count} history={full_history_count} "
+          f"rl_updates+={rl_updated}", flush=True)
     with_hist = [(hz, m["metrics"]["n"], round(m["metrics"]["accuracy"], 4))
-                 for hz, m in state["metrics"].items() if m.get("metrics", {}).get("n", 0) > 0]
+                 for hz, m in metrics_all.items() if m.get("metrics", {}).get("n", 0) > 0]
     print("[live] resolved metrics:", with_hist, flush=True)
     return state
 
