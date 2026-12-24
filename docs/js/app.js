@@ -1114,7 +1114,13 @@ function renderEvolution() {
     ["Hypotheses stored", (tb.hypotheses ?? 0).toLocaleString(), "FDR-audited"],
     ["Retrain events", (tb.retrain_events ?? 0).toLocaleString(), `last ${last.cadence || "—"} · ${last.seconds ?? "—"}s`],
   ];
-  const statsEl = $("#evoStats"); if (statsEl) statsEl.innerHTML = stats.map(([k, v, s]) => `<div class="evo-stat"><span>${k}</span><b>${v}</b><small>${s}</small></div>`).join("");
+  const statsEl = $("#evoStats");
+  if (statsEl) {
+    const pbh = e.live?.pending_by_hz || {};
+    const pkeys = HZ_ORDER.filter((h) => pbh[h]);
+    const pendingHtml = pkeys.length ? `<div class="evo-pending"><span>Pending live resolutions</span>${pkeys.map((h) => `<b>${esc(h)} <i>${pbh[h].pending.toLocaleString()}</i>${pbh[h].next_resolves_at ? ` · next ${fmtCountdown(pbh[h].next_resolves_at - Date.now())}` : ""}</b>`).join("")}</div>` : "";
+    statsEl.innerHTML = stats.map(([k, v, s]) => `<div class="evo-stat"><span>${k}</span><b>${v}</b><small>${s}</small></div>`).join("") + pendingHtml;
+  }
   // retrain table
   const rbody = $("#retrainBody"); const evs = e.retrain_events || [];
   const rmeta = $("#retrainMeta"); if (rmeta) rmeta.textContent = last.run_id ? `${last.run_id} · ${last.n_hypotheses ?? 0} new hypotheses` : "—";
