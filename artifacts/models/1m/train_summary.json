@@ -1,0 +1,192 @@
+{
+  "1m": {
+    "horizon": "1m",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\1m.joblib",
+    "train_n": 220000,
+    "val_n": 89980,
+    "val_acc": {
+      "LMR": 0.5295398977550567,
+      "QAI": 0.5033451878195154,
+      "TSM": 0.5203267392753945,
+      "CFE": 0.523171815959102,
+      "BSE": 0.5099022004889976,
+      "MLP": 0.5057790620137809,
+      "GBM": 0.5230829073127362
+    },
+    "seconds": 7.5,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "5m": {
+    "horizon": "5m",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\5m.joblib",
+    "train_n": 220000,
+    "val_n": 89980,
+    "val_acc": {
+      "LMR": 0.5221938208490776,
+      "QAI": 0.5198821960435652,
+      "TSM": 0.5221160257835075,
+      "CFE": 0.525539008668593,
+      "BSE": 0.5114025338964214,
+      "MLP": 0.5075683485218938,
+      "GBM": 0.5258613025116693
+    },
+    "seconds": 7.1,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "15m": {
+    "horizon": "15m",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\15m.joblib",
+    "train_n": 220000,
+    "val_n": 89980,
+    "val_acc": {
+      "LMR": 0.5268726383640809,
+      "QAI": 0.5138586352522783,
+      "TSM": 0.5273394087575016,
+      "CFE": 0.5231273616359191,
+      "BSE": 0.5158924205378973,
+      "MLP": 0.5137586130251167,
+      "GBM": 0.5192487219382085
+    },
+    "seconds": 5.9,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "30m": {
+    "horizon": "30m",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\30m.joblib",
+    "train_n": 220000,
+    "val_n": 89960,
+    "val_acc": {
+      "LMR": 0.5183414851044909,
+      "QAI": 0.5089706536238329,
+      "TSM": 0.5218096931969765,
+      "CFE": 0.5240773677189862,
+      "BSE": 0.5144286349488661,
+      "MLP": 0.5006336149399733,
+      "GBM": 0.5153734993330369
+    },
+    "seconds": 6.3,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "1h": {
+    "horizon": "1h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\1h.joblib",
+    "train_n": 220000,
+    "val_n": 89920,
+    "val_acc": {
+      "LMR": 0.5182829181494661,
+      "QAI": 0.4942059608540925,
+      "TSM": 0.5198398576512455,
+      "CFE": 0.5258563167259787,
+      "BSE": 0.5143016014234876,
+      "MLP": 0.49684163701067613,
+      "GBM": 0.5158807829181494
+    },
+    "seconds": 6.4,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "2h": {
+    "horizon": "2h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\2h.joblib",
+    "train_n": 220000,
+    "val_n": 89860,
+    "val_acc": {
+      "LMR": 0.5092922323614512,
+      "QAI": 0.5086022701980859,
+      "TSM": 0.5133763632316938,
+      "CFE": 0.5144446917427109,
+      "BSE": 0.5076786111729357,
+      "MLP": 0.5036835076786111,
+      "GBM": 0.5095704429111952
+    },
+    "seconds": 6.2,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "4h": {
+    "horizon": "4h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\4h.joblib",
+    "train_n": 220000,
+    "val_n": 89740,
+    "val_acc": {
+      "LMR": 0.498384221083129,
+      "QAI": 0.5062402496099844,
+      "TSM": 0.49716960106975705,
+      "CFE": 0.512402496099844,
+      "BSE": 0.5012369066191219,
+      "MLP": 0.5054713617116113,
+      "GBM": 0.5190104747047025
+    },
+    "seconds": 6.9,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "8h": {
+    "horizon": "8h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\8h.joblib",
+    "train_n": 220000,
+    "val_n": 89500,
+    "val_acc": {
+      "LMR": 0.4940782122905028,
+      "QAI": 0.5041005586592179,
+      "TSM": 0.4843016759776536,
+      "CFE": 0.5041340782122905,
+      "BSE": 0.489731843575419,
+      "MLP": 0.5107039106145251,
+      "GBM": 0.5296983240223464
+    },
+    "seconds": 7.2,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "12h": {
+    "horizon": "12h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\12h.joblib",
+    "train_n": 220000,
+    "val_n": 89260,
+    "val_acc": {
+      "LMR": 0.47889312121891103,
+      "QAI": 0.49369258346403766,
+      "TSM": 0.4808200761819404,
+      "CFE": 0.4957651803719471,
+      "BSE": 0.4835088505489581,
+      "MLP": 0.4935469415191575,
+      "GBM": 0.5140040331615505
+    },
+    "seconds": 9.4,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "24h": {
+    "horizon": "24h",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1m\\24h.joblib",
+    "train_n": 220000,
+    "val_n": 88520,
+    "val_acc": {
+      "LMR": 0.4779484862178039,
+      "QAI": 0.4818685042928152,
+      "TSM": 0.47908947130591956,
+      "CFE": 0.4959896068685043,
+      "BSE": 0.48655671034794395,
+      "MLP": 0.4864098508811568,
+      "GBM": 0.5176909173068233
+    },
+    "seconds": 7.7,
+    "tsm_n": 16,
+    "cfe_n": 16,
+    "bse_n": 27
+  }
+}

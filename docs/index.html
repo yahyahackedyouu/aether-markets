@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AETHER — Autonomous Crypto Prediction Intelligence</title>
+  <meta name="description" content="AETHER is an autonomous multi-horizon crypto prediction intelligence: quantum-inspired interference, statistical mechanics, chaos theory, order flow and deep ensembles — tested strictly out-of-sample." />
+  <meta name="theme-color" content="#060a13" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23070c17'/%3E%3Cpath d='M32 10 52 50H42L32 28 22 50H12Z' fill='%235eead4'/%3E%3Ccircle cx='32' cy='45' r='4' fill='%23a78bfa'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-layer" aria-hidden="true">
+    <div class="bg-grid"></div>
+    <div class="bg-glow glow-a"></div>
+    <div class="bg-glow glow-b"></div>
+    <div class="bg-glow glow-c"></div>
+  </div>
+
+  <!-- Market tape -->
+  <div class="tape" id="tape" aria-label="Live market tape">
+    <div class="tape-track" id="tapeTrack">
+      <span class="tape-item"><span class="dot dot-live"></span> AETHER LIVE</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeBtc">BTC —</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeEth">ETH —</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeSol">SOL —</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeFng">FEAR &amp; GREED —</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeFunding">BTC FUNDING —</span>
+      <span class="tape-sep">/</span>
+      <span class="tape-item" id="tapeClock">UTC --:--:--</span>
+    </div>
+  </div>
+
+  <!-- Navigation -->
+  <header class="nav-wrap" id="top">
+    <nav class="nav container-wide">
+      <a class="brand" href="#top" aria-label="AETHER home">
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+          <defs>
+            <linearGradient id="bm" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#5eead4"/><stop offset="1" stop-color="#818cf8"/>
+            </linearGradient>
+          </defs>
+          <path d="M24 5 43 41H33.5L24 22.5 14.5 41H5Z" fill="url(#bm)"/>
+          <circle cx="24" cy="36.5" r="3.6" fill="#0b1220" stroke="#5eead4" stroke-width="1.6"/>
+          <circle cx="24" cy="36.5" r="1.4" fill="#a78bfa"/>
+        </svg>
+        <span class="brand-text"><strong>AETHER</strong><small>MARKETS</small></span>
+      </a>
+      <div class="nav-links" id="navLinks">
+        <a href="#console" data-nav="console">Live Console</a>
+        <a href="#performance" data-nav="performance">Performance</a>
+        <a href="#research" data-nav="research">Research Lab</a>
+        <a href="#models" data-nav="models">Models</a>
+        <a href="#methodology" data-nav="methodology">Methodology</a>
+      </div>
+      <div class="nav-right">
+        <span class="nav-status" id="navStatus"><span class="dot dot-live"></span> <span>initialising</span></span>
+        <a class="btn btn-ghost btn-sm" href="https://github.com/yahyahackedyouu/aether-markets" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2.1c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.8.1-.8.1-.8 1.2.1 1.9 1.3 1.9 1.3 1.1 1.9 2.9 1.3 3.6 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.3 11.3 0 0 1 6 0c2.3-1.6 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.4c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
+          GitHub
+        </a>
+        <button class="nav-burger" id="navBurger" aria-label="Open menu"><span></span><span></span><span></span></button>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ===================== HERO / COMMAND CENTER ===================== -->
+    <section class="hero container-wide" id="command">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="dot dot-live"></span> AUTONOMOUS MARKET INTELLIGENCE <span class="sep">/</span> V1.0</div>
+        <h1>See the market<br/><span class="grad-text">before it resolves.</span></h1>
+        <p class="hero-lead">
+          AETHER fuses <strong>quantum-inspired interference</strong>, statistical mechanics, chaos theory,
+          order flow and deep ensembles into a single directional engine across
+          <strong>17 timeframes</strong> and <strong>20 crypto assets</strong> — validated on untouched data,
+          stressed with fees &amp; slippage, and tracked live.
+        </p>
+        <div class="hero-actions">
+          <a href="#console" class="btn btn-primary">Open Live Console <span>→</span></a>
+          <a href="#performance" class="btn btn-secondary">Inspect the evidence</a>
+        </div>
+        <div class="hero-trust">
+          <div class="trust-item"><span class="trust-ico">◈</span><div><b>Zero lookahead</b><small>causal features + purged splits</small></div></div>
+          <div class="trust-item"><span class="trust-ico">◈</span><div><b>24 bps cost model</b><small>taker fee + slippage, both legs</small></div></div>
+          <div class="trust-item"><span class="trust-ico">◈</span><div><b>Evidence first</b><small>every metric is out-of-sample</small></div></div>
+        </div>
+      </div>
+
+      <aside class="target-board glass" id="targetBoard">
+        <div class="tb-head">
+          <div>
+            <span class="kicker">NORTH STAR</span>
+            <h3>The 90% Accuracy Challenge</h3>
+          </div>
+          <span class="status-chip status-warn" id="targetChip">NOT ACHIEVED</span>
+        </div>
+        <div class="tb-gauge">
+          <div class="gauge-ring">
+            <svg viewBox="0 0 160 160" aria-hidden="true">
+              <circle cx="80" cy="80" r="64" class="ring-bg"/>
+              <circle cx="80" cy="80" r="64" class="ring-target"/>
+              <circle cx="80" cy="80" r="64" class="ring-value" id="ringValue"/>
+            </svg>
+            <div class="gauge-center">
+              <span class="gauge-num" id="gaugeBestFull">—</span>
+              <small>best raw full-coverage</small>
+            </div>
+          </div>
+          <div class="tb-gauge-copy">
+            <div class="tb-goal"><span>Research target</span><b>90.0%</b></div>
+            <div class="tb-goal"><span>Best raw full-coverage OOS</span><b id="tbBestHz">—</b></div>
+            <div class="tb-goal"><span>Best balanced-skill selective</span><b id="tbBestSel">—</b></div>
+            <p class="tb-note" id="tbNote">Loading out-of-sample evidence…</p>
+          </div>
+        </div>
+        <div class="tb-evidence">
+          <div class="tb-ev"><span>Weighted raw accuracy</span><b id="tbWeighted">—</b></div>
+          <div class="tb-ev"><span>OOS forecasts evaluated</span><b id="tbPreds">—</b></div>
+          <div class="tb-ev"><span>Coin × horizon cells</span><b id="tbCells">—</b></div>
+        </div>
+        <div class="tb-foot">
+          <span class="dot dot-amber"></span>
+          <span>Target 90% is a research goal, not a claim. We report the gap, confidence intervals and selection risk.</span>
+        </div>
+      </aside>
+    </section>
+
+    <!-- KPI strip -->
+    <section class="container-wide kpi-strip" id="kpiStrip" aria-label="System statistics">
+      <div class="kpi glass-sm"><span class="kpi-label">Assets tracked</span><b class="kpi-val" id="kpiAssets">20</b><small>liquid spot pairs</small></div>
+      <div class="kpi glass-sm"><span class="kpi-label">Forecast horizons</span><b class="kpi-val" id="kpiHorizons">17</b><small>5 seconds → 7 days</small></div>
+      <div class="kpi glass-sm"><span class="kpi-label">Base experts</span><b class="kpi-val" id="kpiExperts">7</b><small>+ per-coin Bayesian stacker</small></div>
+      <div class="kpi glass-sm"><span class="kpi-label">Research hypotheses</span><b class="kpi-val" id="kpiHyps">—</b><small>with FDR multiple-testing audit</small></div>
+      <div class="kpi glass-sm"><span class="kpi-label">Live forecasts resolved</span><b class="kpi-val" id="kpiLive">—</b><small id="kpiLiveSub">paper-traded, fee-aware</small></div>
+    </section>
+
+    <!-- ===================== LIVE CONSOLE ===================== -->
+    <section class="section container-wide" id="console">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">01 <span class="sep">/</span> LIVE ENGINE</div>
+          <h2>Signal Console</h2>
+          <p class="section-sub">Seconds are inferred in your browser from live 1-second order flow using the exported <b>Live Field Engine</b>. Minutes to multi-day forecasts come from the same field engine on live candles, with the server-side <b>Deep Ensemble</b> shown alongside.</p>
+        </div>
+        <div class="console-status">
+          <span class="status-pill" id="wsStatus"><span class="dot dot-muted"></span> connecting…</span>
+          <span class="status-pill" id="serverStatus"><span class="dot dot-muted"></span> server cycle —</span>
+        </div>
+      </div>
+
+      <div class="console-shell glass">
+        <!-- asset picker -->
+        <div class="asset-bar">
+          <div class="asset-scroll" id="assetChips" role="tablist" aria-label="Select asset"></div>
+          <div class="asset-search">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="m21 21-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"/></svg>
+            <input type="text" id="assetSearch" placeholder="Search asset…" autocomplete="off" aria-label="Search asset" />
+            <div class="search-dropdown" id="searchDropdown"></div>
+          </div>
+        </div>
+
+        <div class="console-grid">
+          <!-- price / chart column -->
+          <div class="price-col">
+            <div class="price-head">
+              <div class="asset-id">
+                <span class="coin-avatar coin-avatar-lg" id="selAvatar">B</span>
+                <div>
+                  <div class="asset-title"><h3 id="selName">Bitcoin</h3><span class="ticker-tag" id="selTicker">BTC / USDT</span></div>
+                  <div class="asset-meta"><span id="selVenue">Binance</span><span class="meta-dot">•</span><span id="selSource">awaiting stream</span></div>
+                </div>
+              </div>
+              <div class="price-block">
+                <div class="live-price" id="selPrice">—</div>
+                <div class="price-change" id="selChange">—</div>
+              </div>
+            </div>
+
+            <div class="price-stats" id="priceStats">
+              <div><span>24h High</span><b id="statHigh">—</b></div>
+              <div><span>24h Low</span><b id="statLow">—</b></div>
+              <div><span>24h Volume</span><b id="statVol">—</b></div>
+              <div><span>Session signals</span><b id="statSession">—</b></div>
+            </div>
+
+            <div class="chart-panel">
+              <div class="chart-toolbar">
+                <div class="tf-tabs" id="tfTabs">
+                  <button data-tf="1s" class="active">1s</button>
+                  <button data-tf="1m">1m</button>
+                  <button data-tf="5m">5m</button>
+                  <button data-tf="15m">15m</button>
+                  <button data-tf="1h">1h</button>
+                </div>
+                <div class="chart-legend">
+                  <span><i class="lg lg-up"></i>Up</span><span><i class="lg lg-down"></i>Down</span>
+                  <span><i class="lg lg-line"></i>EMA 20</span>
+                  <span class="chart-hint">candles · volume</span>
+                </div>
+              </div>
+              <div class="chart-wrap">
+                <canvas id="priceChart" aria-label="Live price candlestick chart"></canvas>
+                <div class="chart-loading" id="chartLoading">Loading candles…</div>
+                <div class="chart-tooltip" id="chartTooltip"></div>
+              </div>
+            </div>
+
+            <div class="venue-strip">
+              <div class="venue-title"><span class="dot dot-live"></span> Cross-venue reference <small>detects dislocations &amp; stale prints</small></div>
+              <div class="venue-grid" id="venueGrid">
+                <div class="venue-cell"><span>Binance</span><b>—</b><small>stream</small></div>
+                <div class="venue-cell"><span>Coinbase</span><b>—</b><small>USD</small></div>
+                <div class="venue-cell"><span>OKX</span><b>—</b><small>cached</small></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- prediction column -->
+          <div class="signal-col">
+            <div class="signal-head">
+              <div>
+                <span class="kicker">DIRECTIONAL MATRIX</span>
+                <h3>17-horizon forecast board</h3>
+              </div>
+              <div class="engine-legend">
+                <span class="legend-pill"><i class="eng-dot eng-field"></i>FIELD · browser</span>
+                <span class="legend-pill"><i class="eng-dot eng-deep"></i>DEEP · server</span>
+              </div>
+            </div>
+            <div class="horizon-groups" id="horizonBoard">
+              <div class="skeleton-block"></div>
+            </div>
+            <div class="signal-foot">
+              <div class="sf-live"><span class="dot dot-live"></span><span id="feedStatus">Connecting to Binance market stream…</span></div>
+              <div class="sf-agree" id="agreeMeter">—</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- selected signal detail -->
+        <div class="signal-detail" id="signalDetail">
+          <div class="sd-main">
+            <span class="kicker">SELECTED SIGNAL</span>
+            <div class="sd-title">
+              <span class="coin-avatar" id="sdAvatar">B</span>
+              <h3 id="sdTitle">Bitcoin · 15 sec</h3>
+              <span class="dir-badge" id="sdDir">—</span>
+            </div>
+            <p class="sd-desc" id="sdDesc">Select any horizon tile to inspect its probability, expert agreement, physical regime and drivers.</p>
+            <div class="sd-expert-bars" id="sdExperts"></div>
+          </div>
+          <div class="sd-detail-grid">
+            <div class="sd-block">
+              <span class="kicker">PROBABILITY</span>
+              <div class="sd-prob-wrap">
+                <div class="sd-prob-num" id="sdProb">—</div>
+                <div class="sd-prob-labels"><span>P(UP)</span><span id="sdPdown">—</span></div>
+              </div>
+              <div class="prob-scale"><div class="prob-scale-fill" id="sdScaleFill"></div><div class="prob-scale-mid"></div></div>
+              <div class="sd-mini-stats" id="sdMiniStats"></div>
+            </div>
+            <div class="sd-block">
+              <span class="kicker">PHYSICAL REGIME</span>
+              <div class="regime-chips" id="sdRegime"></div>
+              <div class="sd-drivers" id="sdDrivers"></div>
+            </div>
+            <div class="sd-block">
+              <span class="kicker">RESOLUTION</span>
+              <div class="resolve-grid">
+                <div><span>Issued</span><b id="sdIssued">—</b></div>
+                <div><span>Resolves in</span><b id="sdCountdown">—</b></div>
+                <div><span>Resolves at</span><b id="sdResolves">—</b></div>
+                <div><span>Session hit-rate</span><b id="sdHit">—</b></div>
+              </div>
+              <p class="sd-disclaimer" id="sdEngineNote">Field inference runs in-browser from exported validation-calibrated weights.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- local live ledger -->
+      <div class="ledger-grid">
+        <div class="ledger-card glass">
+          <div class="ledger-head">
+            <div><span class="kicker">LOCAL LIVE TRACKER</span><h3>Session resolutions</h3></div>
+            <button class="btn btn-ghost btn-xs" id="resetLocal">Reset session</button>
+          </div>
+          <p class="ledger-sub">Predictions are issued in this browser and scored when the horizon closes. Outcomes persist locally; they are a live sanity check, not the institutional track record.</p>
+          <div class="table-scroll short">
+            <table class="data-table" id="localLedgerTable">
+              <thead><tr><th>Horizon</th><th>Resolved</th><th>Correct</th><th>Hit rate</th><th>Latest signal</th></tr></thead>
+              <tbody id="localLedgerBody"><tr><td colspan="5" class="empty-row">Waiting for first resolutions…</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="ledger-card glass">
+          <div class="ledger-head">
+            <div><span class="kicker">RECENT RESOLUTIONS</span><h3>Latest scored forecasts</h3></div>
+            <span class="muted-small" id="recentCount"></span>
+          </div>
+          <div class="feed-list" id="recentFeed"><div class="empty-row">No resolutions yet in this session.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== PERFORMANCE ===================== -->
+    <section class="section container-wide" id="performance">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">02 <span class="sep">/</span> EVIDENCE</div>
+          <h2>Performance Observatory</h2>
+          <p class="section-sub">Every number below comes from the chronological hold-out set, after the model was frozen. No test-set tuning, no cherry-picked windows. Calibration, coverage trade-offs and fee-aware paper trading are reported together.</p>
+        </div>
+        <div class="head-chips" id="perfSummaryChips"></div>
+      </div>
+
+      <div class="perf-top-grid">
+        <div class="card glass pad">
+          <div class="card-head">
+            <div><span class="kicker">HORIZON SKILL</span><h3>Out-of-sample balanced accuracy by timeframe</h3></div>
+            <div class="chart-key"><span><i class="key key-a"></i>Balanced accuracy</span><span><i class="key key-b"></i>Coin-flip 50%</span><span><i class="key key-c"></i>90% target</span></div>
+          </div>
+          <div class="chart-wrap tall"><canvas id="horizonChart"></canvas></div>
+          <p class="chart-note">Bars show <b>balanced accuracy</b> (mean of UP-recall and DOWN-recall) pooled across eligible coins, so a falling market cannot flatter the score by rewarding constant DOWN calls. The 90% target remains far above the observed skill — it is unmet.</p>
+        </div>
+        <div class="card glass pad">
+          <div class="card-head">
+            <div><span class="kicker">CALIBRATION</span><h3>Reliability curve</h3></div>
+            <select class="select" id="calibSelect" aria-label="Calibration horizon"></select>
+          </div>
+          <div class="chart-wrap tall"><canvas id="calibChart"></canvas></div>
+          <p class="chart-note" id="calibNote">When AETHER says 60%, how often is it right? Points on the diagonal are perfectly calibrated.</p>
+        </div>
+      </div>
+
+      <div class="card glass pad perf-table-card">
+        <div class="card-head">
+          <div><span class="kicker">HORIZON LEDGER</span><h3>Full-coverage vs selective performance</h3></div>
+          <div class="inline-legend"><span class="status-chip status-neutral">OOS · untouched</span><span class="status-chip status-neutral">fees 10 bps/side + 2 bps slippage</span></div>
+        </div>
+        <div class="table-scroll">
+          <table class="data-table wide" id="horizonTable">
+            <thead>
+              <tr>
+                <th>Horizon</th><th>OOS N</th><th>Raw acc</th><th>Majority base</th><th>Balanced acc</th>
+                <th>Skill vs base</th><th>95% CI (raw)</th><th>Brier</th><th>Log loss</th><th>ECE</th>
+                <th>Conf ≥ 0.65</th><th>Fee-aware paper</th><th>Verdict</th>
+              </tr>
+            </thead>
+            <tbody id="horizonTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="perf-grid-2">
+        <div class="card glass pad">
+          <div class="card-head">
+            <div><span class="kicker">COIN × HORIZON</span><h3>Balanced-skill heatmap</h3></div>
+            <span class="muted-small">click any cell</span>
+          </div>
+          <div class="heatmap-wrap"><div class="heatmap" id="coinHeatmap"></div></div>
+          <div class="heat-legend"><span>−2.5 pp</span><div class="heat-scale"></div><span>+2.5 pp balanced skill vs coin flip</span><span class="heat-note">cells show balanced acc. · n ≥ 100</span></div>
+        </div>
+        <div class="card glass pad" id="cellDetailCard">
+          <div class="card-head">
+            <div><span class="kicker">CELL INSPECTOR</span><h3 id="cellTitle">Select a cell</h3></div>
+            <span class="status-chip status-neutral" id="cellCadence">—</span>
+          </div>
+          <div class="cell-stats" id="cellStats"><p class="muted">Click a heatmap cell to inspect sample size, calibration, confidence thresholds and fee-aware paper trading for that coin and horizon.</p></div>
+          <div class="chart-wrap mini"><canvas id="cellHistChart"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card glass pad">
+        <div class="card-head">
+          <div><span class="kicker">PAPER TRADING · TEST SET</span><h3>Fee-aware equity curves</h3></div>
+          <div class="chart-controls">
+            <div class="tf-tabs" id="equityTabs"></div>
+            <select class="select" id="equityCoinSelect" aria-label="Equity scope"><option value="ALL">Equal-weight universe</option></select>
+          </div>
+        </div>
+        <div class="equity-grid">
+          <div>
+            <div class="chart-wrap tall"><canvas id="equityChart"></canvas></div>
+            <div class="chart-key mt"><span><i class="key key-a"></i>AETHER fee-aware paper strategy</span><span><i class="key key-d"></i>Equal-weight buy &amp; hold (universe)</span></div>
+          </div>
+          <div class="equity-side">
+            <div class="eq-metric"><span>Primary threshold</span><b id="eqThreshold">—</b></div>
+            <div class="eq-metric"><span>Net return</span><b id="eqNet">—</b></div>
+            <div class="eq-metric"><span>Max drawdown</span><b id="eqDd">—</b></div>
+            <div class="eq-metric"><span>Daily Sharpe proxy</span><b id="eqSharpe">—</b></div>
+            <div class="eq-metric"><span>Trades · win rate</span><b id="eqTrades">—</b></div>
+            <div class="eq-metric"><span>Avg net / trade</span><b id="eqAvg">—</b></div>
+            <div class="threshold-table" id="thresholdTable"></div>
+            <p class="chart-note">Non-overlapping trades, confidence-gated. Round-trip cost = 24 bps. Past test performance is not a promise of future returns; the strategy is paper-only and never places orders.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card glass pad">
+        <div class="card-head">
+          <div><span class="kicker">INSTITUTIONAL LIVE TRACKER</span><h3>Server Deep Ensemble · live paper trading</h3></div>
+          <span class="muted-small" id="liveUpdated">—</span>
+        </div>
+        <div class="live-stats" id="liveStats"><div class="empty-row">Loading live tracker…</div></div>
+        <div class="table-scroll">
+          <table class="data-table" id="liveTable">
+            <thead><tr><th>Horizon</th><th>Resolved</th><th>Raw acc</th><th>Majority base</th><th>Balanced acc</th><th>Brier</th><th>Conf ≥ 0.60</th><th>Paper trades</th><th>Paper net</th></tr></thead>
+            <tbody id="liveTableBody"></tbody>
+          </table>
+        </div>
+        <p class="chart-note">Forecasts are issued every 5 minutes for 20 coins across 12 horizons and resolved against exact closing prices. Snapshot cohorts are stored at 5 min / 15 min / 1 h / 6 h buckets to keep the live ledger bounded. Track record: <b id="liveTrackRecord">collecting evidence</b>.</p>
+      </div>
+    </section>
+
+    <!-- ===================== RESEARCH LAB ===================== -->
+    <section class="section container-wide" id="research">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">03 <span class="sep">/</span> AUTONOMOUS RESEARCH LAB</div>
+          <h2>Hypotheses, tested without mercy.</h2>
+          <p class="section-sub">The lab generates hypotheses across horizons, coins, experts and physical signals, evaluates them on unseen data, applies Benjamini–Hochberg FDR control, and keeps the failures on the record.</p>
+        </div>
+        <div class="head-chips" id="researchSummaryChips"></div>
+      </div>
+
+      <div class="research-top">
+        <div class="card glass pad">
+          <div class="card-head"><div><span class="kicker">RESEARCH LOOP</span><h3>From hypothesis to live ledger</h3></div></div>
+          <div class="pipeline" id="pipelineSteps">
+            <div class="pipe-step"><span>01</span><b>Hypothesis</b><small>signal, expert or regime claim</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>02</span><b>Causal features</b><small>75 features, lookahead-tested</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>03</span><b>Chronological split</b><small>train / validation / hold-out</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>04</span><b>7 experts + stack</b><small>fit on train, calibrate on val</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>05</span><b>Untouched test</b><small>one-shot evaluation</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>06</span><b>FDR audit</b><small>Benjamini–Hochberg q-values</small></div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step"><span>07</span><b>Live paper trading</b><small>costs, slippage, latency</small></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="family-grid" id="familyGrid"></div>
+
+      <div class="research-grid">
+        <div class="card glass pad">
+          <div class="card-head">
+            <div><span class="kicker">EXPERIMENT LOG</span><h3>Every test, including the misses</h3></div>
+            <div class="log-filters">
+              <select class="select select-sm" id="hypFamily" aria-label="Filter by family"><option value="all">All families</option></select>
+              <select class="select select-sm" id="hypVerdict" aria-label="Filter by verdict">
+                <option value="all">All verdicts</option>
+                <option value="supported">FDR supported</option>
+                <option value="not_supported">Not supported</option>
+              </select>
+              <input type="text" class="input select-sm" id="hypSearch" placeholder="Search hypothesis…" aria-label="Search hypotheses" />
+            </div>
+          </div>
+          <div class="table-scroll tall-scroll">
+            <table class="data-table" id="hypTable">
+              <thead><tr><th>ID</th><th>Family</th><th>Hypothesis / scope</th><th>N</th><th>Metric</th><th>p</th><th>q (FDR)</th><th>Verdict</th></tr></thead>
+              <tbody id="hypTableBody"></tbody>
+            </table>
+          </div>
+          <div class="pagination"><button class="btn btn-ghost btn-sm" id="hypPrev">← Prev</button><span id="hypPageInfo">—</span><button class="btn btn-ghost btn-sm" id="hypNext">Next →</button></div>
+        </div>
+
+        <div class="research-side">
+          <div class="card glass pad">
+            <div class="card-head"><div><span class="kicker">NOTEBOOK</span><h3>Autonomous lab notes</h3></div></div>
+            <div class="notebook" id="notebook"><div class="empty-row">Loading lab notebook…</div></div>
+          </div>
+          <div class="card glass pad callout-card">
+            <div class="card-head"><div><span class="kicker">WHAT FAILED</span><h3>Failures stay on the record</h3></div></div>
+            <ul class="fail-list" id="failList"></ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== MODELS ===================== -->
+    <section class="section container-wide" id="models">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">04 <span class="sep">/</span> MODEL ZOO</div>
+          <h2>Eight minds. One calibrated vote.</h2>
+          <p class="section-sub">Seven base experts with deliberately different inductive biases are pooled across coins, then a per-coin class-balanced Bayesian stacker learns how much to trust each expert. A compact field subset runs live in your browser.</p>
+        </div>
+      </div>
+
+      <div class="model-grid" id="modelGrid"><div class="skeleton-block"></div></div>
+
+      <div class="card glass pad mt-lg">
+        <div class="card-head">
+          <div><span class="kicker">MODEL COMPARISON</span><h3>Out-of-sample raw accuracy across horizons</h3></div>
+          <div class="model-toggles" id="modelToggles"></div>
+        </div>
+        <div class="chart-wrap tall"><canvas id="modelChart"></canvas></div>
+        <p class="chart-note">Pooled full-coverage raw accuracy by horizon. The stacked <b>AETHER</b> ensemble (white) is compared with each expert and the equal-weight baseline. Raw accuracy includes class drift; balanced accuracy and majority baselines are reported in Performance. Hover the legend to isolate a model.</p>
+      </div>
+
+      <div class="card glass pad mt-lg">
+        <div class="card-head"><div><span class="kicker">SYSTEM ARCHITECTURE</span><h3>How a signal is born</h3></div></div>
+        <div class="arch" id="archDiagram">
+          <div class="arch-col">
+            <div class="arch-box"><span class="arch-tag">01 · INGEST</span><b>Multi-venue market data</b><small>Binance Vision 1s + 1m klines · funding · Fear &amp; Greed · live Binance / Coinbase / OKX reference</small></div>
+            <div class="arch-box"><span class="arch-tag">02 · FEATURES</span><b>Causal Feature Foundry</b><small>momentum · order flow · Hurst &amp; entropy · Ornstein–Uhlenbeck · microstructure · macro regime</small></div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-col">
+            <div class="arch-grid" id="archExperts"></div>
+          </div>
+          <div class="arch-arrow">→</div>
+          <div class="arch-col">
+            <div class="arch-box accent"><span class="arch-tag">03 · META</span><b>Per-coin Balanced Stacker</b><small>convex simplex blend + temperature over 7 expert logits · fit on validation only · zero intercept</small></div>
+            <div class="arch-box"><span class="arch-tag">04 · DELIVERY</span><b>Dual inference path</b><small>Server Deep Ensemble (12 horizons, 5-min cadence) + Browser Live Field Engine (all 17 horizons, tick-by-tick)</small></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="feature-families" id="featureFamilies"></div>
+    </section>
+
+    <!-- ===================== METHODOLOGY ===================== -->
+    <section class="section container-wide" id="methodology">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">05 <span class="sep">/</span> METHODOLOGY &amp; INTEGRITY</div>
+          <h2>Evidence over narrative.</h2>
+          <p class="section-sub">A prediction platform is only as valuable as the honesty of its evaluation. Here is exactly how AETHER is built, what it refuses to claim, and where its limits are.</p>
+        </div>
+      </div>
+
+      <div class="method-grid">
+        <div class="card glass pad">
+          <div class="card-head"><div><span class="kicker">DATA &amp; SPLITS</span><h3>Chronological, purged, untouched</h3></div></div>
+          <div class="method-list">
+            <div class="method-row"><span>1-second training</span><b id="mSplit1s">—</b></div>
+            <div class="method-row"><span>1-minute / 1-hour training</span><b id="mSplit1m">—</b></div>
+            <div class="method-row"><span>Core data source</span><b>Binance Vision spot klines (UTC)</b></div>
+            <div class="method-row"><span>Macro / derivatives</span><b>Binance USD-M funding · alternative.me Fear &amp; Greed</b></div>
+            <div class="method-row"><span>Live venues</span><b>Binance (primary) · Coinbase (fallback + reference) · OKX (reference)</b></div>
+            <div class="method-row"><span>Costs</span><b>10 bps fee + 2 bps slippage per side = 24 bps round trip</b></div>
+          </div>
+        </div>
+        <div class="card glass pad">
+          <div class="card-head"><div><span class="kicker">LEAKAGE FIREWALL</span><h3>Seven safeguards</h3></div></div>
+          <ol class="safeguard-list">
+            <li><b>Strict chronology.</b> No random shuffles across time; scalers and trees see train only.</li>
+            <li><b>Purged boundaries.</b> A label must resolve inside its own split; nothing overlaps validation or test.</li>
+            <li><b>Automated causality test.</b> Perturbing future bars leaves past features bit-identical (run in CI).</li>
+            <li><b>Backward as-of macro joins.</b> Funding and sentiment attach only when publicly known.</li>
+            <li><b>Validation-only stacking.</b> Meta-weights and field calibration never see test outcomes.</li>
+            <li><b>No test-set selection.</b> Hyperparameters are fixed before test; test is scored once.</li>
+            <li><b>Multiple-testing audit.</b> Every hypothesis is logged with Benjamini–Hochberg q-values.</li>
+          </ol>
+        </div>
+        <div class="card glass pad">
+          <div class="card-head"><div><span class="kicker">WHAT WE DO NOT CLAIM</span><h3>Boundaries of the evidence</h3></div></div>
+          <ul class="not-claim-list">
+            <li><b>Not 90% accurate.</b> The 90% target is unmet; full-coverage accuracy is only modestly above chance and selective accuracy comes at the cost of coverage.</li>
+            <li><b>Not quantum computing.</b> QAI is a classical neural network using interference mathematics. No qubits, no quantum advantage is claimed.</li>
+            <li><b>Not magical foresight.</b> Signal-to-noise in crypto is brutal. Fees, slippage and regime shifts can erase small edges.</li>
+            <li><b>Not financial advice or execution.</b> AETHER never places orders or touches funds. It is a research and paper-trading system.</li>
+            <li><b>Not free of selection risk.</b> Best-cell metrics across many coin × horizon cells are exploratory; FDR q-values are reported.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="integrity-strip glass">
+        <div><span class="kicker">HONESTY LEDGER</span><h3 id="integrityHeadline">Evidence loads here.</h3></div>
+        <p id="integrityText">—</p>
+      </div>
+
+      <div class="card glass pad">
+        <div class="card-head"><div><span class="kicker">REPRODUCIBILITY</span><h3>Audit it yourself</h3></div></div>
+        <div class="code-grid">
+          <div><span class="code-label">1 · DATA + FEATURES</span><pre><code>python engine/data_pipeline.py 1m
+python engine/data_pipeline.py 1s
+python -m engine.features</code></pre></div>
+          <div><span class="code-label">2 · TRAIN + UNTOUCHED TEST</span><pre><code>python engine/train.py --cadence 1m
+python engine/train.py --cadence 1s
+python engine/train.py --cadence 1h</code></pre></div>
+          <div><span class="code-label">3 · REPORT + RESEARCH AUDIT</span><pre><code>python engine/report.py
+python engine/research.py</code></pre></div>
+          <div><span class="code-label">4 · LIVE CYCLE</span><pre><code>python engine/live_cycle.py
+# runs autonomously every 5 minutes
+# via GitHub Actions (.github/workflows/live.yml)</code></pre></div>
+        </div>
+      </div>
+
+      <details class="faq glass">
+        <summary>Why is the best selective accuracy higher than full-coverage accuracy — and why isn't that the headline?</summary>
+        <p>Confidence filtering intentionally drops uncertain forecasts. Accuracy on the remaining subset can rise while coverage collapses, and choosing the best of many coin × horizon × threshold cells inflates apparent performance. We report full-coverage accuracy, pooled selective curves, cell-level confidence intervals and FDR-adjusted q-values together so the trade-off is transparent.</p>
+      </details>
+      <details class="faq glass">
+        <summary>How does the browser Live Field Engine relate to the server Deep Ensemble?</summary>
+        <p>Both are genuine inference paths from the same research pipeline. The server Deep Ensemble combines seven experts on 75 features and is refreshed every five minutes. The browser exports three experts — core linear, quantum-inspired interference and the deep MLP — on 19 features, calibrated per coin on validation, so the console can issue fresh forecasts every second without a round trip. Seconds-length forecasts are browser-only; server-live paper trading covers 1m to 7d.</p>
+      </details>
+      <details class="faq glass">
+        <summary>What happens if Binance is unavailable in my region?</summary>
+        <p>The server tracking cycle automatically falls back to Coinbase candles and records the source. In the browser, public Binance streaming is the primary real-time feed; cross-venue reference prices and cached server forecasts remain visible if streaming is blocked.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container-wide footer-inner">
+      <div class="footer-brand">
+        <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 5 43 41H33.5L24 22.5 14.5 41H5Z" fill="#5eead4"/><circle cx="24" cy="36.5" r="3.6" fill="#0b1220" stroke="#5eead4" stroke-width="1.6"/></svg>
+        <div><b>AETHER MARKETS</b><p>Autonomous prediction intelligence. Research use only — not financial advice. No orders, no custody, no guarantees.</p></div>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/yahyahackedyouu/aether-markets" target="_blank" rel="noopener">GitHub repository</a>
+        <a href="#methodology">Methodology</a>
+        <a href="#research">Research log</a>
+        <span id="footerStamp">v1.0.0</span>
+      </div>
+    </div>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

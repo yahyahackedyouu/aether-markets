@@ -1,0 +1,14 @@
+# Data & training artifacts (reproducible from public sources)
+data/raw/
+data/processed/
+data/*.log
+artifacts/pools_*.joblib
+artifacts/eval/*/raw_eval.joblib
+artifacts/models/1s/*.joblib
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db
+*.tmp

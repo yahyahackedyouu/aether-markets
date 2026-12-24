@@ -1,0 +1,40 @@
+{
+  "3d": {
+    "horizon": "3d",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1h\\3d.joblib",
+    "train_n": 130740,
+    "val_n": 27860,
+    "val_acc": {
+      "LMR": 0.48212491026561377,
+      "QAI": 0.480940416367552,
+      "TSM": 0.4696338837042355,
+      "CFE": 0.48359655419956926,
+      "BSE": 0.4721105527638191,
+      "MLP": 0.5041636755204595,
+      "GBM": 0.5091170136396267
+    },
+    "seconds": 7.1,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 25
+  },
+  "7d": {
+    "horizon": "7d",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1h\\7d.joblib",
+    "train_n": 130740,
+    "val_n": 25940,
+    "val_acc": {
+      "LMR": 0.419313801079414,
+      "QAI": 0.4139167309175019,
+      "TSM": 0.40373939861218194,
+      "CFE": 0.48454124903623746,
+      "BSE": 0.4176946800308404,
+      "MLP": 0.4409791827293755,
+      "GBM": 0.44961449498843487
+    },
+    "seconds": 5.1,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 25
+  }
+}

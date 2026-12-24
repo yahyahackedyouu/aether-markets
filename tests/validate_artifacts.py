@@ -1,0 +1,33 @@
+"""Validate committed dashboard artifacts for schema integrity and honesty."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs" / "data"
+
+
+def main():
+    required = ["meta.json", "performance.json", "models.json", "field_models.json", "research.json", "live.json", "market_cache.json"]
+    missing = [f for f in required if not (DOCS / f).exists()]
+    if missing:
+        print("Missing required artifacts:", missing)
+        sys.exit(1)
+    perf = json.loads((DOCS / "performance.json").read_text(encoding="utf-8"))
+    meta = json.loads((DOCS / "meta.json").read_text(encoding="utf-8"))
+    research = json.loads((DOCS / "research.json").read_text(encoding="utf-8"))
+    live = json.loads((DOCS / "live.json").read_text(encoding="utf-8"))
+    assert not perf["target"]["achieved"], "90% target cannot be marked achieved without evidence"
+    assert perf["summary"]["cells_evaluated"] == meta["counts"]["cells"]
+    assert research["n_hypotheses"] == len(research["hypotheses"]) > 300
+    assert isinstance(live.get("latest"), dict) and len(live["latest"]) > 0
+    for hz, row in perf["horizons"].items():
+        assert row["n"] == sum(1 for _ in [0]) or row["n"] > 0
+        assert 0.3 < row["accuracy"] < 0.7, f"implausible accuracy {hz}: {row['accuracy']} — check for leakage"
+    print(f"Artifacts OK · horizons={len(perf['horizons'])} · cells={perf['summary']['cells_evaluated']} · hypotheses={research['n_hypotheses']} · live_updated={live.get('updated_at')}")
+
+
+if __name__ == "__main__":
+    main()

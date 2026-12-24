@@ -1,0 +1,97 @@
+{
+  "5s": {
+    "horizon": "5s",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1s\\5s.joblib",
+    "train_n": 66000,
+    "val_n": 26994,
+    "val_acc": {
+      "LMR": 0.516485144847003,
+      "QAI": 0.5178928650811292,
+      "TSM": 0.5147810624583241,
+      "CFE": 0.5281544046825221,
+      "BSE": 0.5062236052456102,
+      "MLP": 0.5316737052678373,
+      "GBM": 0.5349336889679188
+    },
+    "seconds": 9.7,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "10s": {
+    "horizon": "10s",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1s\\10s.joblib",
+    "train_n": 66000,
+    "val_n": 26994,
+    "val_acc": {
+      "LMR": 0.5210417129732533,
+      "QAI": 0.5181151366970438,
+      "TSM": 0.5227087500926132,
+      "CFE": 0.5244869230199304,
+      "BSE": 0.509928132177521,
+      "MLP": 0.5208935318959769,
+      "GBM": 0.5247462399051641
+    },
+    "seconds": 7.7,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "15s": {
+    "horizon": "15s",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1s\\15s.joblib",
+    "train_n": 66000,
+    "val_n": 26994,
+    "val_acc": {
+      "LMR": 0.5131510706082834,
+      "QAI": 0.5035563458546344,
+      "TSM": 0.5155219678447063,
+      "CFE": 0.5190042231607024,
+      "BSE": 0.5045565681262503,
+      "MLP": 0.5190783136993405,
+      "GBM": 0.5162258279617693
+    },
+    "seconds": 5.6,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "30s": {
+    "horizon": "30s",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1s\\30s.joblib",
+    "train_n": 66000,
+    "val_n": 26994,
+    "val_acc": {
+      "LMR": 0.5103356301400311,
+      "QAI": 0.5051863377046751,
+      "TSM": 0.5075572349410981,
+      "CFE": 0.5098169963695636,
+      "BSE": 0.5083351855967992,
+      "MLP": 0.5094465436763725,
+      "GBM": 0.5100763132547974
+    },
+    "seconds": 6.0,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 27
+  },
+  "60s": {
+    "horizon": "60s",
+    "path": "C:\\Users\\aland\\Desktop\\aether-markets\\artifacts\\models\\1s\\60s.joblib",
+    "train_n": 66000,
+    "val_n": 26994,
+    "val_acc": {
+      "LMR": 0.5089649551752241,
+      "QAI": 0.512002667259391,
+      "TSM": 0.510965399718456,
+      "CFE": 0.5111506260650515,
+      "BSE": 0.5076313254797362,
+      "MLP": 0.5091131362525005,
+      "GBM": 0.5128917537230495
+    },
+    "seconds": 6.3,
+    "tsm_n": 17,
+    "cfe_n": 16,
+    "bse_n": 27
+  }
+}
