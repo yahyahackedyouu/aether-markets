@@ -29,6 +29,13 @@ def main():
     assert evo["db"]["tables"]["replay_runs"] >= 1, "shadow replay should have at least one run"
     assert "cohorts" in evo.get("live", {}) and "4h" in evo["live"]["cohorts"], "live cohort readiness missing"
     assert "per_coin" in evo.get("live", {}), "live per-coin ledger missing"
+    any_coin = next((c for h in evo["live"]["per_coin"].values() for c in h.values()), None)
+    assert any_coin and "majority_baseline" in any_coin and "skill_vs_majority" in any_coin, "per-coin majority baseline missing"
+    hz_hyps = [h for h in evo["research"]["hypotheses"] if h.get("family") == "live_tracking"]
+    def _metric(h):
+        return h.get("metric") or (h.get("extra") or {}).get("metric")
+    assert any(_metric(h) == "majority_baseline" for h in hz_hyps), "live majority-baseline hypothesis missing"
+    assert any(_metric(h) == "balanced" for h in hz_hyps), "balanced confidence companion hypothesis missing"
     for ev in evo["retrain_events"]:
         if ev.get("cadence") == "1h" and ev.get("source") != "live_ledger":
             assert ev.get("decision") in ("skipped_overlap", "demote"), "overlapping 1h horizons must never be promoted on leaky validation"

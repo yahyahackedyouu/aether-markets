@@ -528,7 +528,7 @@
         <div class="card glass pad">
           <div class="card-head"><div><span class="kicker">LIVE PER-COIN LEDGER</span><h3>Resolved accuracy by coin × horizon</h3></div><div class="tf-tabs" id="liveCoinTabs"></div></div>
           <div class="live-coin-grid" id="liveCoinGrid"><div class="empty-row">Per-coin live stats load with the next evolution run.</div></div>
-          <p class="chart-note">Every resolved live forecast is attributed to its coin and horizon. Cells show evaluated count, raw accuracy and balanced accuracy (mean of UP/DOWN recall). Small samples at longer horizons are noisy and are not promoted on accuracy alone.</p>
+          <p class="chart-note">Every resolved live forecast is attributed to its coin and horizon. Cells are ordered and coloured by balanced accuracy (mean of UP/DOWN recall, 50% = coin flip) and show raw accuracy against the coin's own majority-class baseline, which equals the outcome UP rate or DOWN rate. High raw accuracy in a trending window can come from one-sided predictions, so the balanced figure is the skill test. Small samples at longer horizons are noisy and are not promoted on accuracy alone.</p>
         </div>
         <div class="card glass pad">
           <div class="card-head"><div><span class="kicker">SHADOW REPLAY</span><h3>Post-snapshot paper trading · frozen champion</h3></div><span class="muted-small" id="replayMeta">—</span></div>

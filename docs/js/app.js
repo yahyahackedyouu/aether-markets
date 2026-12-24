@@ -1176,8 +1176,9 @@ function renderEvolution() {
         const rows = Object.entries(coinData[hz] || {}).sort((a, b) => b[1].balanced_accuracy - a[1].balanced_accuracy);
         cgrid.innerHTML = rows.map(([sym, s]) => {
           const coin = state.coins[sym] || { base: sym.replace("USDT", ""), name: sym };
-          const pos = s.accuracy >= 0.5;
-          return `<div class="live-coin-cell" title="${esc(coin.name)} · n=${s.n} · raw ${(s.accuracy * 100).toFixed(2)}% · balanced ${(s.balanced_accuracy * 100).toFixed(2)}% · UP rate ${(s.up_rate * 100).toFixed(1)}% · predicted-UP rate ${(s.pred_up_rate * 100).toFixed(1)}%"><div class="lcc-id"><span class="coin-avatar" style="width:22px;height:22px;font-size:9px;background:${avatarStyle(coin.base)}">${esc(coin.base.slice(0, 1))}</span>${esc(coin.base)}</div><div class="lcc-stats"><b class="${pos ? "pos" : "neg"}">${(s.accuracy * 100).toFixed(1)}%</b><small>bal ${(s.balanced_accuracy * 100).toFixed(1)}% · n=${s.n}</small></div></div>`;
+          const pos = s.balanced_accuracy >= 0.5;
+          const base = s.majority_baseline ?? Math.max(s.up_rate ?? 0.5, 1 - (s.up_rate ?? 0.5));
+          return `<div class="live-coin-cell" title="${esc(coin.name)} · n=${s.n} · balanced ${(s.balanced_accuracy * 100).toFixed(2)}% · raw ${(s.accuracy * 100).toFixed(2)}% vs majority base ${(base * 100).toFixed(2)}% (${((s.accuracy - base) * 100 >= 0 ? "+" : "") + ((s.accuracy - base) * 100).toFixed(2)} pp) · UP rate ${(s.up_rate * 100).toFixed(1)}% · predicted-UP rate ${(s.pred_up_rate * 100).toFixed(1)}%"><div class="lcc-id"><span class="coin-avatar" style="width:22px;height:22px;font-size:9px;background:${avatarStyle(coin.base)}">${esc(coin.base.slice(0, 1))}</span>${esc(coin.base)}</div><div class="lcc-stats"><b class="${pos ? "pos" : "neg"}">bal ${(s.balanced_accuracy * 100).toFixed(1)}%</b><small>raw ${(s.accuracy * 100).toFixed(1)}% / base ${(base * 100).toFixed(1)}% · n=${s.n}</small></div></div>`;
         }).join("");
       };
       ctab.innerHTML = khz.map((h) => `<button data-lchz="${h}" class="${h === state.liveCoinHz ? "active" : ""}">${esc(h)}</button>`).join("");

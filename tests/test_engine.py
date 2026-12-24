@@ -209,6 +209,8 @@ class TestDatabaseAndEvolution(unittest.TestCase):
             self.assertEqual(st["n"], 3)
             self.assertAlmostEqual(st["accuracy"], 2 / 3, places=5)
             self.assertAlmostEqual(st["balanced_accuracy"], 0.5, places=5)
+            self.assertAlmostEqual(st["majority_baseline"], 2 / 3, places=5)
+            self.assertAlmostEqual(st["skill_vs_majority"], 0.0, places=5)
             conn.close()
 
     def test_live_confidence_balanced_check_is_imbalance_robust(self):
@@ -234,6 +236,52 @@ class TestDatabaseAndEvolution(unittest.TestCase):
         self.assertAlmostEqual(bal[0]["metric_value"], -0.05, places=6)
         self.assertGreater(bal[0]["p_value"], 0.5)  # not significant; confidence does not add balanced skill here
         self.assertIn("balanced high-conf 50.00% vs lower 55.00%", bal[0]["metric_label"])
+        # Per-horizon live raw accuracy must be reported against the live majority-class baseline (15/40 UP => base 62.5%).
+        maj = [h for h in hyps if h["extra"].get("metric") == "majority_baseline"]
+        self.assertEqual(len(maj), 1)
+        self.assertAlmostEqual(maj[0]["metric_value"], 0.65 - 0.625, places=6)
+        self.assertIn("raw 65.00% vs majority baseline 62.50%", maj[0]["metric_label"])
+        bsk = [h for h in hyps if h["extra"].get("metric") == "balanced_skill"]
+        self.assertEqual(len(bsk), 1)
+        self.assertIn("raw 65.00% vs majority base 62.50%", bsk[0]["metric_label"])
+
+    def test_overlap_skip_preserves_live_promoted_cell(self):
+        import tempfile
+        from unittest import mock
+        import numpy as np
+        from engine import db as DB
+        from engine import evolve as EV
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td); (tdp / "models" / "1m").mkdir(parents=True)
+            (tdp / "pools_1m.joblib").write_bytes(b"x")
+            (tdp / "models" / "1m" / "30m.joblib").write_bytes(b"x")
+            fi = [hz for hz, _ in EV.HORIZONS["1m"]].index("30m")
+            n_hz = len(EV.HORIZONS["1m"]); n = 200
+            pool = {"symbol": "BTCUSDT", "X_val": np.zeros((n, 2), dtype=np.float32),
+                    "Y_val": np.zeros((n, n_hz), dtype=np.float32)}
+            pool["Y_val"][:, fi] = 1.0
+            times = np.arange(n, dtype=np.int64) * 60_000  # 1m spacing < 30m horizon -> overlapping labels
+
+            def fake_load(path, *a, **k):
+                return [pool] if str(path).endswith("pools_1m.joblib") else {"dummy": True}
+
+            conn = DB.connect(tdp / "test.db"); DB.init_db(conn)
+            with mock.patch.object(EV, "ARTIFACTS", tdp), \
+                 mock.patch.object(EV, "_ensure_policies", return_value={}), \
+                 mock.patch.object(EV, "_expert_logits", return_value=np.zeros((n, 2))), \
+                 mock.patch.object(EV, "_val_issue_times", return_value=times), \
+                 mock.patch.object(EV.joblib, "load", side_effect=fake_load):
+                enabled = {"1m:30m"}
+                events, hyps, summary = EV.audit_rl_allocator(conn, "1m", enabled, "EV-TEST")
+            self.assertIn("1m:30m", enabled)  # live-evidence promotion must not be discarded by a skipped validation audit
+            ev30 = [e for e in events if e["hz"] == "30m"]
+            self.assertEqual(len(ev30), 1)
+            self.assertEqual(ev30[0]["decision"], "skipped_overlap")
+            self.assertTrue(ev30[0]["live_enabled_preserved"])
+            self.assertEqual(ev30[0]["skipped_overlap"], 1)
+            reg = conn.execute("SELECT status FROM model_registry WHERE cadence='1m' AND hz='30m' ORDER BY rowid DESC LIMIT 1").fetchone()
+            self.assertEqual(reg["status"], "skipped_overlap")
+            conn.close()
 
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"

@@ -222,15 +222,16 @@ def audit_rl_allocator(conn, cadence, enabled_cells, run_id):
         was = key in enabled_cells
         if skipped_overlap > 0 and cells == 0:
             # Overlapping forecast labels: sequential RL updates would see outcomes
-            # that are not yet known in real time. Never promote on leaky evidence.
-            if was:
-                enabled_cells.discard(key)
+            # that are not yet known in real time. Never promote *or demote* on
+            # leaky validation evidence: leave live-evidence promotion state intact.
             ev = {
                 "cadence": cadence, "hz": hz, "challenger": "rl_hedge_online",
                 "baseline_logloss": None, "challenger_logloss": None, "baseline_acc": None,
-                "challenger_acc": None, "n_eval": 0, "decision": "demote" if was else "skipped_overlap",
-                "reason": f"Validation rows overlap at {hz} (horizon resolves after next sampled row); walk-forward sequential RL would leak unresolved outcomes. Deferred to live causal ledger and non-overlapping horizons.",
+                "challenger_acc": None, "n_eval": 0, "decision": "skipped_overlap",
+                "reason": f"Validation rows overlap at {hz} (horizon resolves after next sampled row); walk-forward sequential RL would leak unresolved outcomes. Deferred to live causal ledger and non-overlapping horizons."
+                          + (" Live-evidence promotion retained (validation cannot overturn it)." if was else ""),
                 "cells": 0, "skipped_overlap": skipped_overlap, "skipped_short": skipped_short,
+                "live_enabled_preserved": bool(was),
             }
             events.append(ev)
             DB.register_model(conn, "v1.1-rl", cadence, hz, "*", "skipped_overlap", ev,
@@ -325,14 +326,26 @@ def live_ledger_hypotheses(conn, history):
         bal = 0.5 * (ru + rd)
         se = 0.5 * math.sqrt(ru * (1 - ru) / n_up + rd * (1 - rd) / n_dn)
         pval = float(stats.norm.sf((bal - 0.5) / (se + 1e-12)))
+        raw = float((pred == y).mean()); up_rate = n_up / len(rows)
+        base = max(up_rate, 1.0 - up_rate)
+        p_raw = float(stats.norm.sf((raw - base) / math.sqrt(base * (1 - base) / len(rows) + 1e-12)))
         out.append({
             "family": "live_tracking",
             "hypothesis": f"Live Deep Ensemble shows balanced directional skill above 50% at {hz} on resolved paper forecasts.",
-            "scope": f"live ledger · {hz} · n={len(rows)} resolved",
+            "scope": f"live ledger · {hz} · n={len(rows)} resolved · outcome UP rate {up_rate*100:.1f}%",
             "n": len(rows),
-            "metric_label": f"live balanced {bal*100:.2f}% ({bal*100-50:+.2f} pp) · raw {(pred==y).mean()*100:.2f}%",
+            "metric_label": f"live balanced {bal*100:.2f}% ({bal*100-50:+.2f} pp) · raw {raw*100:.2f}% vs majority base {base*100:.2f}% ({(raw-base)*100:+.2f} pp)",
             "metric_value": round(bal - 0.5, 6), "p_value": pval,
-            "extra": {"hz": hz, "live": True},
+            "extra": {"hz": hz, "live": True, "metric": "balanced_skill"},
+        })
+        out.append({
+            "family": "live_tracking",
+            "hypothesis": f"Live Deep Ensemble raw accuracy beats the live majority-class baseline at {hz} (raw hit rate can be dominated by the UP/DOWN base rate; compare the balanced-skill test).",
+            "scope": f"live ledger · {hz} · n={len(rows)} resolved · outcome UP rate {up_rate*100:.1f}% · majority baseline {base*100:.2f}%",
+            "n": len(rows),
+            "metric_label": f"raw {raw*100:.2f}% vs majority baseline {base*100:.2f}% ({((raw-base)*100):+.2f} pp) · balanced {bal*100:.2f}%",
+            "metric_value": round(raw - base, 6), "p_value": p_raw,
+            "extra": {"hz": hz, "live": True, "metric": "majority_baseline"},
         })
     # high vs low confidence live forecasts: report BOTH raw hit rate and the
     # class-balanced accuracy. Raw hit rate alone can be driven by a one-sided
@@ -674,10 +687,14 @@ def live_coin_stats(conn) -> dict:
         tp = int(r["tp_up"] or 0); tn = int(r["tn_dn"] or 0)
         ru = tp / n_up if n_up else 0.5
         rd = tn / n_dn if n_dn else 0.5
+        acc = (r["k"] or 0) / n
+        up_rate = n_up / n
+        base = max(up_rate, 1.0 - up_rate)
         out.setdefault(r["hz"], {})[r["symbol"]] = {
-            "n": n, "accuracy": round((r["k"] or 0) / n, 6),
+            "n": n, "accuracy": round(acc, 6),
             "balanced_accuracy": round(0.5 * (ru + rd), 6),
-            "up_rate": round(n_up / n, 6), "pred_up_rate": round((r["n_pred_up"] or 0) / n, 6),
+            "majority_baseline": round(base, 6), "skill_vs_majority": round(acc - base, 6),
+            "up_rate": round(up_rate, 6), "pred_up_rate": round((r["n_pred_up"] or 0) / n, 6),
         }
     return out
 
