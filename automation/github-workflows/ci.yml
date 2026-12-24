@@ -1,0 +1,28 @@
+name: Engine Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install lightweight test dependencies
+        run: pip install -r requirements-live.txt
+      - name: Feature causality test
+        run: python -m engine.features
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Validate generated dashboard artifacts
+        run: python tests/validate_artifacts.py
