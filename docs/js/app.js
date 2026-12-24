@@ -1101,7 +1101,7 @@ function renderHypPage() {
 }
 
 /* ----------------------------- autonomous evolution panel ----------------------------- */
-const EVO_FAMILY = { rl_allocator: "RL-Hedge allocator", derivatives_flow: "Derivatives flow", onchain_macro: "On-chain macro", live_tracking: "Live ledger", research_scan: "Research scan" };
+const EVO_FAMILY = { rl_allocator: "RL-Hedge allocator", derivatives_flow: "Derivatives flow", onchain_macro: "On-chain macro", live_tracking: "Live ledger", research_scan: "Research scan", orderbook_micro: "Order-book micro" };
 function renderEvolution() {
   const e = state.evolution; if (!e) return;
   const by = e.db?.predictions_by_role || {}; const tb = e.db?.tables || {};

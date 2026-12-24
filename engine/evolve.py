@@ -41,7 +41,7 @@ import pandas as pd  # noqa: E402
 EVOLVE_INTERVAL_DEFAULT = 1800
 REPLAY_INTERVAL_MS = 12 * 3600 * 1000
 FAMILY_PREFIX = {"rl_allocator": "RL", "derivatives_flow": "DV", "onchain_macro": "OC",
-                 "live_tracking": "LV", "research_scan": "RS"}
+                 "live_tracking": "LV", "research_scan": "RS", "orderbook_micro": "OB"}
 
 
 def _logloss(p, y):
@@ -356,6 +356,65 @@ def live_ledger_hypotheses(conn, history):
     return out
 
 
+def orderbook_hypotheses(conn, min_pairs=60):
+    """Test live top-20 order-book imbalance/spread against the next snapshot's mid return.
+
+    Uses only collected live order-book snapshots (no historical depth backfill is
+    available). Consecutive snapshots 2-15 minutes apart form non-overlapping-ish
+    pairs; the first half selects sign, the later half evaluates.
+    """
+    rows = conn.execute("SELECT symbol, ts, imbalance, notional_imbalance, spread_bps, best_bid, best_ask "
+                        "FROM orderbook_snapshots WHERE best_bid IS NOT NULL AND best_ask IS NOT NULL "
+                        "ORDER BY symbol, ts").fetchall()
+    by = defaultdict(list)
+    for r in rows:
+        by[r["symbol"]].append(r)
+    pairs = []
+    for sym, seq in by.items():
+        for a, b in zip(seq[:-1], seq[1:]):
+            dt = int(b["ts"]) - int(a["ts"])
+            if dt < 120_000 or dt > 900_000:
+                continue
+            m1 = 0.5 * (a["best_bid"] + a["best_ask"]); m2 = 0.5 * (b["best_bid"] + b["best_ask"])
+            if m1 <= 0 or m2 <= 0:
+                continue
+            pairs.append({"ts": int(a["ts"]), "symbol": sym, "imbalance": a["imbalance"],
+                          "notional_imbalance": a["notional_imbalance"], "spread_bps": a["spread_bps"],
+                          "ret": m2 / m1 - 1.0})
+    if len(pairs) < min_pairs:
+        return []
+    pairs.sort(key=lambda x: x["ts"]); cut = int(len(pairs) * 0.5)
+    tr, ev = pairs[:cut], pairs[cut:]
+    out = []
+    for feat in ("imbalance", "notional_imbalance", "spread_bps"):
+        xt = np.asarray([p[feat] for p in tr], float); yt = (np.asarray([p["ret"] for p in tr], float) > 0).astype(float)
+        xe = np.asarray([p[feat] for p in ev], float); ye = (np.asarray([p["ret"] for p in ev], float) > 0).astype(float)
+        ok = np.isfinite(xt) & np.isfinite(yt) & np.isfinite(xe) & np.isfinite(ye)
+        xt, yt, xe, ye = xt[ok], yt[ok], xe[ok], ye[ok]
+        if len(xt) < 15 or len(xe) < 15 or np.std(xt) < 1e-12 or np.std(xe) < 1e-12:
+            continue
+        ic = float(np.corrcoef(xt, yt)[0, 1])
+        pred = (np.sign(ic) * xe) > 0
+        n = len(ye); nu = int(ye.sum()); nd = n - nu
+        if nu == 0 or nd == 0:
+            continue
+        ru = float(pred[ye == 1].mean()); rd = float((~pred[ye == 0]).mean())
+        bal = 0.5 * (ru + rd); se = 0.5 * math.sqrt(ru * (1 - ru) / nu + rd * (1 - rd) / nd)
+        p = float(stats.norm.sf((bal - 0.5) / (se + 1e-12)))
+        base = max(nu, nd) / n
+        raw = float((pred == ye.astype(bool)).mean())
+        out.append({
+            "family": "orderbook_micro",
+            "hypothesis": f"Top-20 order-book `{feat}` predicts the next 2-15 minute mid-price direction (live snapshots).",
+            "scope": f"{len(pairs)} live snapshot pairs · first-half sign → later-half eval",
+            "n": n,
+            "metric_label": f"balanced {bal*100:.2f}% ({bal*100-50:+.2f} pp) · raw {raw*100:.2f}% vs base {base*100:.2f}% · train corr {ic:+.3f}",
+            "metric_value": round(bal - 0.5, 6), "p_value": p,
+            "extra": {"feature": feat, "pairs": len(pairs), "train_corr": round(ic, 5), "source": "live_orderbook_snapshots"},
+        })
+    return out
+
+
 def _normalize_alt(h):
     d = {k: v for k, v in h.items() if k != "extra"}
     if "extra" in h:
@@ -467,11 +526,21 @@ def run_evolve(trigger="manual", db_path=None, force_cadence=None, skip_altdata=
             print("[evolve] onchain research skipped:", exc, flush=True)
         alt_summary["seconds"] = round(time.time() - ta, 1)
 
+    # 2b) Order-book microstructure hypotheses from collected live depth snapshots
+    ob_hyps = []
+    if not skip_altdata:
+        try:
+            ob_hyps = orderbook_hypotheses(conn)
+            alt_summary["orderbook"] = len(ob_hyps)
+        except Exception as exc:
+            print("[evolve] orderbook research skipped:", exc, flush=True)
+            alt_summary["orderbook"] = 0
+
     # 3) Live-ledger hypotheses
     state = DB.load_live_state(conn) or {"history": []}
     live_hyps = live_ledger_hypotheses(conn, state.get("history", []))
 
-    all_hyps = rl_hyps + alt_hyps + live_hyps
+    all_hyps = rl_hyps + alt_hyps + ob_hyps + live_hyps
     all_hyps = _bh(all_hyps)
     summary = {"cadence": cadence, "slot": slot,
                "families": {fam: sum(1 for h in all_hyps if h["family"] == fam) for fam in set(h["family"] for h in all_hyps)},
