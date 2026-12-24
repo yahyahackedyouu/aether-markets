@@ -577,6 +577,47 @@ def live_altdata_hypotheses(conn, min_n=140, max_out=6):
     return out
 
 
+def live_cohorts(conn, enabled_cells) -> dict:
+    """Per-horizon live evidence pipeline readiness (resolved, pending, gate status)."""
+    now = int(time.time() * 1000)
+    rows = conn.execute(
+        "SELECT hz, MIN(cadence) cadence, COUNT(*) total, "
+        "SUM(CASE WHEN status='resolved' THEN 1 ELSE 0 END) resolved, "
+        "SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) pending, "
+        "SUM(CASE WHEN status='resolved' AND p_rl_shadow IS NOT NULL THEN 1 ELSE 0 END) shadow_resolved, "
+        "SUM(CASE WHEN status='pending' AND p_rl_shadow IS NOT NULL THEN 1 ELSE 0 END) shadow_pending, "
+        "MIN(CASE WHEN status='pending' THEN resolves_at END) first_pending, "
+        "MAX(CASE WHEN status='resolved' THEN resolved_at END) last_resolved "
+        "FROM predictions WHERE role='live_snapshot' GROUP BY hz").fetchall()
+    last_dec = {}
+    for r in conn.execute("SELECT hz, decision, created_at, n_eval FROM retrain_events WHERE source='live_ledger' ORDER BY created_at ASC"):
+        last_dec[r["hz"]] = {"decision": r["decision"], "at": r["created_at"], "n_eval": r["n_eval"]}
+    out = {}
+    for r in rows:
+        hz = r["hz"]; cad = r["cadence"] or "1m"; key = f"{cad}:{hz}"
+        sr = int(r["shadow_resolved"] or 0); pend = int(r["pending"] or 0)
+        if key in enabled_cells:
+            gate = "promoted"; gate_label = "RL overlay promoted (live evidence)"
+        elif sr >= 150:
+            gate = "eligible"; gate_label = "Eligible — evaluated every evolve run"
+        elif sr >= 20:
+            gate = "observing"; gate_label = f"Observing live evidence ({sr}/150)"
+        elif pend > 0:
+            gate = "awaiting"; gate_label = f"Awaiting outcomes ({sr}/150 shadow pairs)"
+        else:
+            gate = "no_data"; gate_label = "No live data"
+        next_ms = int(r["first_pending"]) if r["first_pending"] else None
+        out[hz] = {
+            "hz": hz, "cadence": cad, "total": int(r["total"]), "resolved": int(r["resolved"] or 0),
+            "pending": pend, "shadow_resolved": sr, "shadow_pending": int(r["shadow_pending"] or 0),
+            "promotion_min_n": 150, "gate_status": gate, "gate_label": gate_label,
+            "next_resolves_at": next_ms,
+            "next_resolve_in_seconds": round((next_ms - now) / 1000.0, 1) if next_ms else None,
+            "last_resolved_at": r["last_resolved"], "last_live_decision": last_dec.get(hz),
+        }
+    return out
+
+
 def _normalize_alt(h):
     d = {k: v for k, v in h.items() if k != "extra"}
     if "extra" in h:
@@ -624,13 +665,15 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
         pending_by_hz[r["hz"]] = {"pending": int(r["n"]), "next_resolves_at": r["next_resolve"]}
     # alt data latest counts
     alt_new = [h for h in new_hyps if h["family"] in ("derivatives_flow", "onchain_macro")]
+    cohorts = live_cohorts(conn, set(DB.kv_get(conn, "rl_enabled_cells", [])))
+    health = {"last_live_cycle_at": DB.kv_get(conn, "last_live_cycle_at"),
+              "last_intraday_at": DB.kv_get(conn, "last_intraday_at"),
+              "last_evolve_at": DB.kv_get(conn, "last_evolve_at"),
+              "last_replay_at": DB.kv_get(conn, "last_replay_at")}
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "interval_seconds": EVOLVE_INTERVAL_DEFAULT,
-        "health": {"last_live_cycle_at": DB.kv_get(conn, "last_live_cycle_at"),
-                   "last_intraday_at": DB.kv_get(conn, "last_intraday_at"),
-                   "last_evolve_at": DB.kv_get(conn, "last_evolve_at"),
-                   "last_replay_at": DB.kv_get(conn, "last_replay_at")},
+        "health": health,
         "last_run": run_meta,
         "db": summary,
         "rl": {"enabled_cells": sorted(DB.kv_get(conn, "rl_enabled_cells", [])),
@@ -641,7 +684,7 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
                      "hypotheses": hyp_rows, "runs": run_rows},
         "live": {"updated_at": live_doc.get("updated_at"), "meta": live_doc.get("meta"),
                  "metrics": live_doc.get("metrics"), "paper": paper_live,
-                 "pending_by_hz": pending_by_hz},
+                 "pending_by_hz": pending_by_hz, "cohorts": cohorts},
         "shadow_replay": replay, "shadow_replay_paper": paper_replay,
         "altdata": alt_summary,
         "latest_derivatives_hypotheses": [h for h in alt_new if h["family"] == "derivatives_flow"][:12],

@@ -518,6 +518,14 @@
           </div>
         </div>
         <div class="card glass pad">
+          <div class="card-head"><div><span class="kicker">LIVE COHORT READINESS</span><h3>Long-horizon evidence pipeline</h3></div><span class="muted-small" id="cohortMeta">—</span></div>
+          <div class="table-scroll"><table class="data-table" id="cohortTable">
+            <thead><tr><th>Horizon</th><th>Resolved</th><th>Pending</th><th>Shadow pairs</th><th>Next resolve</th><th>Last live decision</th><th>Promotion gate</th></tr></thead>
+            <tbody id="cohortBody"><tr><td colspan="7" class="empty-row">Cohort readiness loads with the next evolution run.</td></tr></tbody>
+          </table></div>
+          <p class="chart-note">A horizon needs at least 150 resolved live forecasts with causal shadow-RL pairs before the RL overlay can be promoted. Until a cell passes the live-evidence gate, served probabilities remain on the static champion. Next-resolve countdowns are wall-clock real and update as cohorts mature.</p>
+        </div>
+        <div class="card glass pad">
           <div class="card-head"><div><span class="kicker">SHADOW REPLAY</span><h3>Post-snapshot paper trading · frozen champion</h3></div><span class="muted-small" id="replayMeta">—</span></div>
           <div class="replay-stats" id="replayStats"></div>
           <div class="table-scroll"><table class="data-table" id="replayTable">

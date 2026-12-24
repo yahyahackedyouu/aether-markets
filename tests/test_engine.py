@@ -163,6 +163,32 @@ class TestDatabaseAndEvolution(unittest.TestCase):
         self.assertEqual(snapshot_bucket("3d"), 3600)
         self.assertEqual(snapshot_bucket("7d"), 3600)
 
+    def test_live_cohorts_track_pending_and_gate(self):
+        import tempfile
+        from engine import db as DB
+        from engine.evolve import live_cohorts
+        with tempfile.TemporaryDirectory() as td:
+            conn = DB.connect(Path(td) / "test.db"); DB.init_db(conn)
+            for i in range(25):
+                rec = {"id": f"c-1m-{i}", "symbol": "BTCUSDT", "hz": "1m", "cadence": "1m", "horizon_seconds": 60,
+                       "issued_at": 1_000_000 + i * 60_000, "resolves_at": 1_060_000 + i * 60_000,
+                       "issued_price": 100.0, "p_up": 0.6, "p_static": 0.55, "p_rl_shadow": 0.6,
+                       "direction": "UP", "confidence": 0.6, "outcome": "UP" if i % 2 == 0 else "DOWN",
+                       "correct": i % 2 == 0, "actual_return": 0.001, "resolved_at": 1_060_000 + i * 60_000,
+                       "resolve_price": 100.1}
+                DB.save_prediction(conn, rec, role="live_snapshot", now=i + 1)
+            pend = {"id": "c-4h-1", "symbol": "BTCUSDT", "hz": "4h", "cadence": "1m", "horizon_seconds": 14400,
+                    "issued_at": 2_000_000, "resolves_at": 16_400_000, "issued_price": 100.0,
+                    "p_up": 0.52, "p_static": 0.52, "p_rl_shadow": 0.52, "direction": "UP", "confidence": 0.52}
+            DB.save_prediction(conn, pend, role="live_snapshot", now=99); conn.commit()
+            coh = live_cohorts(conn, set())
+            self.assertEqual(coh["1m"]["resolved"], 25)
+            self.assertEqual(coh["1m"]["gate_status"], "observing")
+            self.assertEqual(coh["4h"]["pending"], 1)
+            self.assertEqual(coh["4h"]["gate_status"], "awaiting")
+            self.assertEqual(coh["4h"]["next_resolves_at"], 16_400_000)
+            conn.close()
+
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"
         if not (docs / "evolution.json").exists():

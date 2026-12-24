@@ -1142,6 +1142,29 @@ function renderEvolution() {
   if (rsum) rsum.innerHTML = `<div class="rl-card"><span>Promoted live cells</span><b>${enabled.length ? esc(enabled.join(", ")) : "none yet"}</b></div><div class="rl-card"><span>Policy updates applied</span><b>${(rl.updates_total ?? 0).toLocaleString()}</b></div><div class="rl-card"><span>Champion prior</span><b>simplex + temperature</b></div><div class="rl-card"><span>Learner</span><b>exp-gradient (Hedge), prior-shrunk</b></div>`;
   const rlBody = $("#rlTableBody");
   if (rlBody) rlBody.innerHTML = (rl.policies || []).length ? rl.policies.map((p) => `<tr><td>${esc(p.cadence)}</td><td>${esc(p.hz)}</td><td>${p.n}</td><td>${p.updates ?? 0}</td><td>${p.enabled ? `<span class="verdict-pill sup">LIVE</span>` : `<span class="verdict-pill no">STATIC</span>`}</td></tr>`).join("") : `<tr><td colspan="5" class="empty-row">Policy registry initialising…</td></tr>`;
+  // cohort readiness (long-horizon live evidence pipeline)
+  const cohorts = e.live?.cohorts || {};
+  const cmeta = $("#cohortMeta"), cbody = $("#cohortBody");
+  if (cbody) {
+    const ckeys = HZ_ORDER.filter((h) => cohorts[h]);
+    if (ckeys.length) {
+      const nAwait = ckeys.filter((h) => cohorts[h].gate_status === "awaiting").length;
+      const nObs = ckeys.filter((h) => cohorts[h].gate_status === "observing").length;
+      const nElig = ckeys.filter((h) => cohorts[h].gate_status === "eligible").length;
+      const nProm = ckeys.filter((h) => cohorts[h].gate_status === "promoted").length;
+      if (cmeta) cmeta.textContent = `${nProm} promoted · ${nElig} eligible · ${nObs} observing · ${nAwait} awaiting outcomes`;
+      cbody.innerHTML = ckeys.map((h) => {
+        const c = cohorts[h]; const g = c.gate_status;
+        const cls = (g === "promoted" || g === "eligible") ? "sup" : g === "observing" ? "ret" : g === "awaiting" ? "skip" : "no";
+        const lbl = g === "promoted" ? "PROMOTED" : g === "eligible" ? "ELIGIBLE" : g === "observing" ? "OBSERVING" : g === "awaiting" ? "AWAITING" : "NO DATA";
+        const eta = c.next_resolves_at ? fmtCountdown(c.next_resolves_at - Date.now()) : "—";
+        const last = c.last_live_decision ? `${String(c.last_live_decision.decision || "").replace(/_/g, " ")} (n=${c.last_live_decision.n_eval})` : "—";
+        return `<tr><td>${esc(state.hzMeta[h]?.label || h)} <span class="muted-small">${esc(c.cadence)}</span></td><td>${(c.resolved || 0).toLocaleString()}</td><td>${(c.pending || 0).toLocaleString()}</td><td>${(c.shadow_resolved || 0).toLocaleString()}${c.shadow_pending ? ` <span class="muted-small">+${c.shadow_pending} pend</span>` : ""}</td><td>${eta}</td><td>${esc(last)}</td><td><span class="verdict-pill ${cls}">${lbl}</span></td></tr>`;
+      }).join("");
+    } else {
+      cbody.innerHTML = `<tr><td colspan="7" class="empty-row">Cohort readiness loads with the next evolution run.</td></tr>`;
+    }
+  }
   // shadow replay
   const rp = e.shadow_replay; const rsumm = rp?.summary || null;
   const rmetaEl = $("#replayMeta"); const rst = $("#replayStats"); const rtbody = $("#replayBody");
