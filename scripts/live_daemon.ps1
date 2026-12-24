@@ -32,7 +32,7 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
   $last = 0
   try { $last = [int](& $git log -1 --format=%ct -- "docs/data/live.json" 2>> $log) } catch { $last = 0 }
-  $now = [int][double]::Parse((Get-Date -UFormat %s))
+  $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
   if (($now - $last) -ge 900) {
     $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     & $git commit -m "chore(live): autonomous cycle $stamp" *>> $log
