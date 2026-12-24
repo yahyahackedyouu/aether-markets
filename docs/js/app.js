@@ -87,7 +87,7 @@ const state = {
   timeOffset: 0, fngC: 0, depth: null, spots: { coinbase: null, okx: null },
   loadToken: 0, loadPromise: null, serverNow: 0,
   calibHz: "1h", equityHz: "1h", equityCoin: "ALL", selectedCell: null,
-  modelsActive: new Set(["AETHER", "QAI", "GBM", "MLP", "AvgEnsemble"]),
+  modelsActive: new Set(["AETHER", "QAI", "GBM", "MLP", "AvgEnsemble"]), liveCoinHz: "1m",
   hyps: [], hypFiltered: [], hypPage: 0, hypFamily: "all", hypVerdict: "all", hypSearch: "",
   chartsReady: false, uiTick: 0,
 };
@@ -1163,6 +1163,28 @@ function renderEvolution() {
       }).join("");
     } else {
       cbody.innerHTML = `<tr><td colspan="7" class="empty-row">Cohort readiness loads with the next evolution run.</td></tr>`;
+    }
+  }
+  // live per-coin x horizon ledger
+  const coinData = e.live?.per_coin || {};
+  const ctab = $("#liveCoinTabs"), cgrid = $("#liveCoinGrid");
+  if (ctab && cgrid) {
+    const khz = HZ_ORDER.filter((h) => coinData[h] && Object.keys(coinData[h]).length);
+    if (khz.length) {
+      if (!khz.includes(state.liveCoinHz)) state.liveCoinHz = khz.includes("1m") ? "1m" : khz[0];
+      const paintCoins = (hz) => {
+        const rows = Object.entries(coinData[hz] || {}).sort((a, b) => b[1].balanced_accuracy - a[1].balanced_accuracy);
+        cgrid.innerHTML = rows.map(([sym, s]) => {
+          const coin = state.coins[sym] || { base: sym.replace("USDT", ""), name: sym };
+          const pos = s.accuracy >= 0.5;
+          return `<div class="live-coin-cell" title="${esc(coin.name)} · n=${s.n} · raw ${(s.accuracy * 100).toFixed(2)}% · balanced ${(s.balanced_accuracy * 100).toFixed(2)}% · UP rate ${(s.up_rate * 100).toFixed(1)}% · predicted-UP rate ${(s.pred_up_rate * 100).toFixed(1)}%"><div class="lcc-id"><span class="coin-avatar" style="width:22px;height:22px;font-size:9px;background:${avatarStyle(coin.base)}">${esc(coin.base.slice(0, 1))}</span>${esc(coin.base)}</div><div class="lcc-stats"><b class="${pos ? "pos" : "neg"}">${(s.accuracy * 100).toFixed(1)}%</b><small>bal ${(s.balanced_accuracy * 100).toFixed(1)}% · n=${s.n}</small></div></div>`;
+        }).join("");
+      };
+      ctab.innerHTML = khz.map((h) => `<button data-lchz="${h}" class="${h === state.liveCoinHz ? "active" : ""}">${esc(h)}</button>`).join("");
+      ctab.onclick = (ev) => { const b = ev.target.closest("button[data-lchz]"); if (!b) return; state.liveCoinHz = b.dataset.lchz; Array.from(ctab.children).forEach((x) => x.classList.toggle("active", x === b)); paintCoins(state.liveCoinHz); };
+      paintCoins(state.liveCoinHz);
+    } else {
+      ctab.innerHTML = ""; cgrid.innerHTML = `<div class="empty-row">Per-coin live stats appear after forecasts resolve.</div>`;
     }
   }
   // shadow replay

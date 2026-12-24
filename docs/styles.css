@@ -473,6 +473,12 @@ canvas { display: block; }
 .evo-stat span { display: block; font-family: var(--font-mono); font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .evo-stat b { display: block; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
 .evo-stat small { display: block; color: var(--muted); font-size: 9.5px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-coin-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.live-coin-cell { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(148,163,184,.04); min-width: 0; }
+.live-coin-cell .lcc-id { display: flex; align-items: center; gap: 7px; min-width: 0; font-family: var(--font-mono); font-size: 10px; font-weight: 600; }
+.live-coin-cell .lcc-stats { text-align: right; font-family: var(--font-mono); line-height: 1.35; white-space: nowrap; }
+.live-coin-cell .lcc-stats small { display: block; color: var(--muted); font-size: 8.5px; }
+.live-coin-cell .lcc-stats b { display: block; font-size: 11px; font-weight: 600; }
 .evo-pending { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 9px; background: rgba(5,9,17,.35); font-family: var(--font-mono); font-size: 9px; color: var(--muted); }
 .evo-pending span { color: var(--text-2); text-transform: uppercase; letter-spacing: .06em; margin-right: 3px; }
 .evo-pending b { font-weight: 500; color: var(--muted); white-space: nowrap; }
@@ -494,9 +500,11 @@ canvas { display: block; }
   .evo-banner { grid-template-columns: 1fr; }
   .evo-grid { grid-template-columns: 1fr; }
   .replay-stats { grid-template-columns: repeat(2, 1fr); }
+  .live-coin-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
   .evo-stats, .rl-summary { grid-template-columns: 1fr 1fr; }
+  .live-coin-grid { grid-template-columns: 1fr 1fr; }
 }
 
 /* ===================== MODELS ===================== */

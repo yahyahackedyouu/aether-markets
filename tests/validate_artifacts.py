@@ -27,6 +27,8 @@ def main():
     assert evo["db"]["tables"]["predictions"] >= 1000, "SQLite-backed ledger should hold live + replay predictions"
     assert evo["db"]["tables"]["retrain_events"] >= 1, "evolution loop should have recorded retrain decisions"
     assert evo["db"]["tables"]["replay_runs"] >= 1, "shadow replay should have at least one run"
+    assert "cohorts" in evo.get("live", {}) and "4h" in evo["live"]["cohorts"], "live cohort readiness missing"
+    assert "per_coin" in evo.get("live", {}), "live per-coin ledger missing"
     for ev in evo["retrain_events"]:
         if ev.get("cadence") == "1h" and ev.get("source") != "live_ledger":
             assert ev.get("decision") in ("skipped_overlap", "demote"), "overlapping 1h horizons must never be promoted on leaky validation"

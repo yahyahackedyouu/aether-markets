@@ -618,6 +618,32 @@ def live_cohorts(conn, enabled_cells) -> dict:
     return out
 
 
+def live_coin_stats(conn) -> dict:
+    """Resolved live accuracy/balanced accuracy per coin x horizon from SQLite."""
+    out = {}
+    rows = conn.execute(
+        "SELECT symbol, hz, COUNT(*) n, SUM(correct) k, "
+        "SUM(CASE WHEN outcome='UP' THEN 1 ELSE 0 END) n_up, "
+        "SUM(CASE WHEN p_up>=0.5 AND outcome='UP' THEN 1 ELSE 0 END) tp_up, "
+        "SUM(CASE WHEN p_up<0.5 AND outcome='DOWN' THEN 1 ELSE 0 END) tn_dn, "
+        "SUM(CASE WHEN p_up>=0.5 THEN 1 ELSE 0 END) n_pred_up "
+        "FROM predictions WHERE role='live_snapshot' AND status='resolved' GROUP BY symbol, hz").fetchall()
+    for r in rows:
+        n = int(r["n"] or 0)
+        if n == 0:
+            continue
+        n_up = int(r["n_up"] or 0); n_dn = n - n_up
+        tp = int(r["tp_up"] or 0); tn = int(r["tn_dn"] or 0)
+        ru = tp / n_up if n_up else 0.5
+        rd = tn / n_dn if n_dn else 0.5
+        out.setdefault(r["hz"], {})[r["symbol"]] = {
+            "n": n, "accuracy": round((r["k"] or 0) / n, 6),
+            "balanced_accuracy": round(0.5 * (ru + rd), 6),
+            "up_rate": round(n_up / n, 6), "pred_up_rate": round((r["n_pred_up"] or 0) / n, 6),
+        }
+    return out
+
+
 def _normalize_alt(h):
     d = {k: v for k, v in h.items() if k != "extra"}
     if "extra" in h:
@@ -666,6 +692,7 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
     # alt data latest counts
     alt_new = [h for h in new_hyps if h["family"] in ("derivatives_flow", "onchain_macro")]
     cohorts = live_cohorts(conn, set(DB.kv_get(conn, "rl_enabled_cells", [])))
+    coin_live = live_coin_stats(conn)
     health = {"last_live_cycle_at": DB.kv_get(conn, "last_live_cycle_at"),
               "last_intraday_at": DB.kv_get(conn, "last_intraday_at"),
               "last_evolve_at": DB.kv_get(conn, "last_evolve_at"),
@@ -684,7 +711,7 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
                      "hypotheses": hyp_rows, "runs": run_rows},
         "live": {"updated_at": live_doc.get("updated_at"), "meta": live_doc.get("meta"),
                  "metrics": live_doc.get("metrics"), "paper": paper_live,
-                 "pending_by_hz": pending_by_hz, "cohorts": cohorts},
+                 "pending_by_hz": pending_by_hz, "cohorts": cohorts, "per_coin": coin_live},
         "shadow_replay": replay, "shadow_replay_paper": paper_replay,
         "altdata": alt_summary,
         "latest_derivatives_hypotheses": [h for h in alt_new if h["family"] == "derivatives_flow"][:12],

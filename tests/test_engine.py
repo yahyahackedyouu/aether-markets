@@ -189,6 +189,28 @@ class TestDatabaseAndEvolution(unittest.TestCase):
             self.assertEqual(coh["4h"]["next_resolves_at"], 16_400_000)
             conn.close()
 
+    def test_live_coin_stats_balanced_accuracy(self):
+        import tempfile
+        from engine import db as DB
+        from engine.evolve import live_coin_stats
+        with tempfile.TemporaryDirectory() as td:
+            conn = DB.connect(Path(td) / "test.db"); DB.init_db(conn)
+            # BTC: 2 UP (both predicted UP), 1 DOWN predicted UP -> raw 2/3, recall_up 1, recall_down 0 -> bal 0.5
+            for i, (p, outcome) in enumerate([(0.9, "UP"), (0.8, "UP"), (0.7, "DOWN")]):
+                rec = {"id": f"s-{i}", "symbol": "BTCUSDT", "hz": "1m", "cadence": "1m", "horizon_seconds": 60,
+                       "issued_at": 1000 + i * 60_000, "resolves_at": 61_000 + i * 60_000, "issued_price": 100.0,
+                       "p_up": p, "p_static": p, "p_rl_shadow": p, "direction": "UP" if p >= 0.5 else "DOWN",
+                       "confidence": max(p, 1 - p), "outcome": outcome, "correct": (p >= 0.5) == (outcome == "UP"),
+                       "actual_return": 0.001 if outcome == "UP" else -0.001, "resolved_at": 61_000 + i * 60_000,
+                       "resolve_price": 100.1 if outcome == "UP" else 99.9}
+                DB.save_prediction(conn, rec, role="live_snapshot", now=i + 1)
+            conn.commit()
+            st = live_coin_stats(conn)["1m"]["BTCUSDT"]
+            self.assertEqual(st["n"], 3)
+            self.assertAlmostEqual(st["accuracy"], 2 / 3, places=5)
+            self.assertAlmostEqual(st["balanced_accuracy"], 0.5, places=5)
+            conn.close()
+
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"
         if not (docs / "evolution.json").exists():
