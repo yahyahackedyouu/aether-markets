@@ -211,6 +211,30 @@ class TestDatabaseAndEvolution(unittest.TestCase):
             self.assertAlmostEqual(st["balanced_accuracy"], 0.5, places=5)
             conn.close()
 
+    def test_live_confidence_balanced_check_is_imbalance_robust(self):
+        from engine.evolve import live_ledger_hypotheses, _live_balanced
+        # High-confidence group is almost all DOWN in a down-trending sample:
+        # raw hit rate 75% but balanced accuracy only 50% (0/5 UP recall, 15/15 DOWN recall).
+        hi = [{"hz": "1m", "p_up": 0.2, "outcome": "UP" if i < 5 else "DOWN"} for i in range(20)]
+        # Low-confidence group: balanced 55% (6/10 UP, 5/10 DOWN correct), raw 55%.
+        lo = ([{"hz": "1m", "p_up": 0.55, "outcome": "UP"} for _ in range(6)]
+              + [{"hz": "1m", "p_up": 0.45, "outcome": "UP"} for _ in range(4)]
+              + [{"hz": "1m", "p_up": 0.45, "outcome": "DOWN"} for _ in range(5)]
+              + [{"hz": "1m", "p_up": 0.55, "outcome": "DOWN"} for _ in range(5)])
+        self.assertAlmostEqual(_live_balanced(hi)["bal"], 0.5, places=6)
+        self.assertAlmostEqual(_live_balanced(lo)["bal"], 0.55, places=6)
+        self.assertIsNone(_live_balanced(hi[:4]))  # one outcome class only
+        hyps = live_ledger_hypotheses(None, hi + lo)
+        raw = [h for h in hyps if h["extra"].get("metric") == "raw"]
+        bal = [h for h in hyps if h["extra"].get("metric") == "balanced"]
+        self.assertEqual(len(raw), 1); self.assertEqual(len(bal), 1)
+        self.assertAlmostEqual(raw[0]["metric_value"], 0.20, places=6)
+        self.assertIn("balanced 50.00% vs 55.00%", raw[0]["metric_label"])
+        self.assertIn("outcome UP rate 25.0% vs 50.0%", raw[0]["scope"])
+        self.assertAlmostEqual(bal[0]["metric_value"], -0.05, places=6)
+        self.assertGreater(bal[0]["p_value"], 0.5)  # not significant; confidence does not add balanced skill here
+        self.assertIn("balanced high-conf 50.00% vs lower 55.00%", bal[0]["metric_label"])
+
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"
         if not (docs / "evolution.json").exists():

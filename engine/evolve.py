@@ -290,6 +290,22 @@ def audit_rl_allocator(conn, cadence, enabled_cells, run_id):
     return events, hyps, summary
 
 
+def _live_balanced(rows, key="p_up"):
+    """Class-balanced accuracy for live ledger rows (None if a class is absent)."""
+    if not rows:
+        return None
+    y = np.asarray([1 if r.get("outcome") == "UP" else 0 for r in rows], dtype=int)
+    p = np.asarray([float(r.get(key, 0.5)) for r in rows])
+    pred = (p >= 0.5).astype(int)
+    n_up = int((y == 1).sum()); n_dn = int((y == 0).sum())
+    if n_up == 0 or n_dn == 0:
+        return None
+    ru = float((pred[y == 1] == 1).mean()); rd = float((pred[y == 0] == 0).mean())
+    return {"n": len(rows), "n_up": n_up, "n_dn": n_dn, "ru": ru, "rd": rd,
+            "bal": 0.5 * (ru + rd), "raw": float((pred == y).mean()),
+            "pred_up_rate": float(pred.mean())}
+
+
 def live_ledger_hypotheses(conn, history):
     """Hypotheses derived from the live ledger (where sufficient data exists)."""
     out = []
@@ -318,24 +334,46 @@ def live_ledger_hypotheses(conn, history):
             "metric_value": round(bal - 0.5, 6), "p_value": pval,
             "extra": {"hz": hz, "live": True},
         })
-    # high vs low confidence live forecasts
+    # high vs low confidence live forecasts: report BOTH raw hit rate and the
+    # class-balanced accuracy. Raw hit rate alone can be driven by a one-sided
+    # DOWN/UP prediction mix during a trending window (base-rate artefact).
     hi = [r for r in history if max(float(r.get("p_up", 0.5)), 1 - float(r.get("p_up", 0.5))) >= 0.60]
     lo = [r for r in history if max(float(r.get("p_up", 0.5)), 1 - float(r.get("p_up", 0.5))) < 0.60]
     if len(hi) >= 20 and len(lo) >= 20:
+        bh = _live_balanced(hi); bl = _live_balanced(lo)
         kh = sum(1 for r in hi if (float(r.get("p_up", 0.5)) >= 0.5) == (r.get("outcome") == "UP"))
         kl = sum(1 for r in lo if (float(r.get("p_up", 0.5)) >= 0.5) == (r.get("outcome") == "UP"))
         ph = kh / len(hi); pl = kl / len(lo); pp = (kh + kl) / (len(hi) + len(lo))
         se = math.sqrt(max(pp * (1 - pp) * (1 / len(hi) + 1 / len(lo)), 1e-12))
         z = (ph - pl) / se
+        up_hi = bh["n_up"] / len(hi) if bh else float("nan")
+        up_lo = bl["n_up"] / len(lo) if bl else float("nan")
+        bal_note = (f" · balanced {bh['bal']*100:.2f}% vs {bl['bal']*100:.2f}%"
+                    if bh and bl else " · balanced unavailable (one class absent)")
         out.append({
             "family": "live_tracking",
-            "hypothesis": "High-confidence live forecasts (>=0.60) have higher hit rate than lower-confidence forecasts.",
-            "scope": f"live ledger · {len(hi)} high vs {len(lo)} lower-confidence resolved",
+            "hypothesis": "High-confidence live forecasts (>=0.60) have higher raw hit rate than lower-confidence forecasts. Raw hit rate is composition-sensitive: check the companion class-balanced test and the outcome UP-rate.",
+            "scope": f"live ledger · {len(hi)} high vs {len(lo)} lower-confidence resolved · outcome UP rate {up_hi*100:.1f}% vs {up_lo*100:.1f}% · predicted-UP rate {bh['pred_up_rate']*100 if bh else float('nan'):.1f}% vs {bl['pred_up_rate']*100 if bl else float('nan'):.1f}%",
             "n": len(hi) + len(lo),
-            "metric_label": f"high-conf {ph*100:.2f}% vs lower {pl*100:.2f}% (delta {(ph-pl)*100:+.2f} pp)",
+            "metric_label": f"raw high-conf {ph*100:.2f}% vs lower {pl*100:.2f}% (delta {(ph-pl)*100:+.2f} pp){bal_note}",
             "metric_value": float(ph - pl), "p_value": float(stats.norm.sf(z)),
-            "extra": {"live": True, "high_n": len(hi), "low_n": len(lo)},
+            "extra": {"live": True, "high_n": len(hi), "low_n": len(lo), "metric": "raw"},
         })
+        if bh and bl and min(bh["n_up"], bh["n_dn"], bl["n_up"], bl["n_dn"]) >= 5:
+            d = bh["bal"] - bl["bal"]
+            var = 0.0
+            for s in (bh, bl):
+                var += 0.25 * (s["ru"] * (1 - s["ru"]) / s["n_up"] + s["rd"] * (1 - s["rd"]) / s["n_dn"])
+            p_bal = float(stats.norm.sf(d / math.sqrt(max(var, 1e-12))))
+            out.append({
+                "family": "live_tracking",
+                "hypothesis": "High-confidence live forecasts (>=0.60) have higher class-balanced accuracy than lower-confidence forecasts (class-imbalance-robust check of whether confidence carries directional skill).",
+                "scope": f"live ledger · {len(hi)} high vs {len(lo)} lower-confidence resolved · outcome UP rate {up_hi*100:.1f}% vs {up_lo*100:.1f}%",
+                "n": len(hi) + len(lo),
+                "metric_label": f"balanced high-conf {bh['bal']*100:.2f}% vs lower {bl['bal']*100:.2f}% (delta {d*100:+.2f} pp)",
+                "metric_value": float(d), "p_value": p_bal,
+                "extra": {"live": True, "high_n": len(hi), "low_n": len(lo), "metric": "balanced"},
+            })
     # RL overlay live impact
     paired = [r for r in history if r.get("p_static") is not None and r.get("p_up") is not None and r.get("rl_updates", 0) > 0]
     if len(paired) >= 15:
