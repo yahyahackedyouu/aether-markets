@@ -232,6 +232,8 @@ def audit_rl_allocator(conn, cadence, enabled_cells, run_id):
                 "cells": 0, "skipped_overlap": skipped_overlap, "skipped_short": skipped_short,
             }
             events.append(ev)
+            DB.register_model(conn, "v1.1-rl", cadence, hz, "*", "skipped_overlap", ev,
+                              "overlapping labels: deferred to live causal ledger")
             for p in pools:
                 pol = pm.get((p["symbol"], hz))
                 if pol is not None and bool(pol.get("enabled")) != (key in enabled_cells):
