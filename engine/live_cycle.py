@@ -100,7 +100,8 @@ def snapshot_bucket(hz: str) -> int:
     * 1m / 5m / 15m: every minute (fast intraday loop + full cycle)
     * 30m / 1h: every 5 minutes (full cycle)
     * 2h / 4h / 8h / 12h / 24h: every 15 minutes (full cycle)
-    * 3d / 7d: every 6 hours
+    * 3d / 7d: every hour, so a 3-day or 7-day horizon accumulates hundreds of
+      live forecasts per coin before its first cohort resolves.
     """
     h = HORIZON_SECONDS[hz]
     if h <= 900:
@@ -109,7 +110,7 @@ def snapshot_bucket(hz: str) -> int:
         return 300
     if h <= 86400:
         return 900
-    return 21600
+    return 3600
 
 
 def forecast_from_df(symbol: str, cadence: str, interval: str, df: pd.DataFrame, ex_name: str,

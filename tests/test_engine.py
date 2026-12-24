@@ -160,7 +160,8 @@ class TestDatabaseAndEvolution(unittest.TestCase):
         self.assertEqual(snapshot_bucket("30m"), 300)
         self.assertEqual(snapshot_bucket("1h"), 300)
         self.assertEqual(snapshot_bucket("24h"), 900)
-        self.assertEqual(snapshot_bucket("7d"), 21600)
+        self.assertEqual(snapshot_bucket("3d"), 3600)
+        self.assertEqual(snapshot_bucket("7d"), 3600)
 
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"

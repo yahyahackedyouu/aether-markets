@@ -151,6 +151,8 @@ def run_intraday_cycle():
             DB.save_prediction(conn, rec, role="live_snapshot", now=now2)
         conn.commit()
         rl_updates = DB.apply_new_resolutions_to_rl(conn)
+        DB.kv_set(conn, "last_intraday_at", now2)
+        conn.commit()
         conn.close()
         print(f"[intraday] {datetime.now(timezone.utc).isoformat()} done in {time.time()-t0:.1f}s "
               f"ok={ok}/20 new={len(added_pending)} resolved={len(newly_resolved)} rl_updates={rl_updates}", flush=True)

@@ -627,6 +627,10 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
     out = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "interval_seconds": EVOLVE_INTERVAL_DEFAULT,
+        "health": {"last_live_cycle_at": DB.kv_get(conn, "last_live_cycle_at"),
+                   "last_intraday_at": DB.kv_get(conn, "last_intraday_at"),
+                   "last_evolve_at": DB.kv_get(conn, "last_evolve_at"),
+                   "last_replay_at": DB.kv_get(conn, "last_replay_at")},
         "last_run": run_meta,
         "db": summary,
         "rl": {"enabled_cells": sorted(DB.kv_get(conn, "rl_enabled_cells", [])),
