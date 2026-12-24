@@ -93,12 +93,15 @@ Research audit (`engine/research.py`): **286 / 496** hypotheses pass Benjamini-H
 
 The lab keeps failures on the record: target 90 not achieved, class-drift caveats, fee drag at short horizons, stacker disappointments and QAI limitations. See `docs/data/research.json` for all hypotheses, q-values, notebook entries and failed examples.
 
-## Live autonomy
+## Deployment & autonomy
 
-- **GitHub Actions** `.github/workflows/live.yml` runs every 5 minutes (and on demand): fetches closed candles for 20 coins, issues 240 forecasts (12 horizons), stores snapshot cohorts, resolves matured forecasts against exact closing candles, updates live metrics/paper trading, and commits `docs/data/live.json` + `market_cache.json`.
+- **Live site:** GitHub Pages serves `main /docs`: https://yahyahackedyouu.github.io/aether-markets/
+- **Browser autonomy:** every visitor gets the Live Field Engine computing all 17 horizons from the exported CLM/QAI/DeepMLP weights on live WebSocket candles and order book — no server round trip required.
+- **Server Deep Ensemble tracking:** `engine/live_cycle.py` runs on a 5-minute cycle.
+  - On this deployment the available GitHub OAuth token has `repo`, `gist`, `read:org` scopes but **not** the `workflow` scope, so GitHub refuses pushes that add `.github/workflows/*`. The ready-to-use workflows are stored in `automation/github-workflows/` instead.
+  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes while the user is logged in, stores forecasts/resolutions locally, and pushes to GitHub every ~15 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
+  - To switch to cloud GitHub Actions when a `workflow`-scoped token is available: `mkdir -p .github/workflows && cp automation/github-workflows/*.yml .github/workflows/`, commit, push, and delete the local task.
 - **Exchange fallback:** Binance public API is primary; Coinbase candles are a normalized fallback (neutral taker flow when unavailable). OKX spot tickers are cached in the market snapshot as a third reference venue.
-- **Browser Live Field Engine:** fetches warm-up buffers, streams Binance 1s/1m/1h klines and top-20 depth via WebSocket; computes causal features in JS and runs CLM/QAI/MLP with exported weights; persists local session outcomes in `localStorage`.
-- **Countdowns & resolution:** every horizon tile shows direction, confidence, probability bar and live countdown; resolutions are scored in-browser for the session and server-side for the institutional track record.
 
 ## Quick start
 
