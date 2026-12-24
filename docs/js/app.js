@@ -1101,7 +1101,7 @@ function renderHypPage() {
 }
 
 /* ----------------------------- autonomous evolution panel ----------------------------- */
-const EVO_FAMILY = { rl_allocator: "RL-Hedge allocator", derivatives_flow: "Derivatives flow", onchain_macro: "On-chain macro", live_tracking: "Live ledger", research_scan: "Research scan", orderbook_micro: "Order-book micro" };
+const EVO_FAMILY = { rl_allocator: "RL-Hedge allocator", derivatives_flow: "Derivatives flow", onchain_macro: "On-chain macro", live_tracking: "Live ledger", research_scan: "Research scan", orderbook_micro: "Order-book micro", live_rl_promotion: "Live RL promotion", live_altdata: "Live alt-data audit" };
 function renderEvolution() {
   const e = state.evolution; if (!e) return;
   const by = e.db?.predictions_by_role || {}; const tb = e.db?.tables || {};
@@ -1120,8 +1120,9 @@ function renderEvolution() {
   const rmeta = $("#retrainMeta"); if (rmeta) rmeta.textContent = last.run_id ? `${last.run_id} · ${last.n_hypotheses ?? 0} new hypotheses` : "—";
   if (rbody) {
     rbody.innerHTML = evs.length ? evs.slice(0, 14).map((r) => {
-      const d = r.decision || ""; const cls = (d === "promote" || d === "retain") ? "sup" : d === "demote" ? "neg" : d === "skipped_overlap" ? "skip" : "no";
-      const label = d === "skipped_overlap" ? "SKIPPED · OVERLAP" : d.toUpperCase();
+      const d = String(r.decision || ""); const good = ["promote", "retain", "promote_live", "retain_live"].includes(d); const bad = ["demote", "demote_live"].includes(d);
+      const cls = good ? "sup" : bad ? "neg" : d === "skipped_overlap" ? "skip" : "no";
+      const label = d === "skipped_overlap" ? "SKIPPED · OVERLAP" : d.replace(/_/g, " ").toUpperCase();
       const ts = r.created_at ? new Date(Number(r.created_at)).toISOString().slice(5, 16).replace("T", " ") : "—";
       const delta = r.baseline_logloss != null && r.challenger_logloss != null ? r.baseline_logloss - r.challenger_logloss : null;
       const dacc = r.baseline_acc != null && r.challenger_acc != null ? r.challenger_acc - r.baseline_acc : null;

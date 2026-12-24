@@ -28,7 +28,7 @@ def main():
     assert evo["db"]["tables"]["retrain_events"] >= 1, "evolution loop should have recorded retrain decisions"
     assert evo["db"]["tables"]["replay_runs"] >= 1, "shadow replay should have at least one run"
     for ev in evo["retrain_events"]:
-        if ev.get("cadence") == "1h":
+        if ev.get("cadence") == "1h" and ev.get("source") != "live_ledger":
             assert ev.get("decision") in ("skipped_overlap", "demote"), "overlapping 1h horizons must never be promoted on leaky validation"
     for hz, row in perf["horizons"].items():
         assert row["n"] == sum(1 for _ in [0]) or row["n"] > 0

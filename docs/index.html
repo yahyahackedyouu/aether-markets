@@ -495,7 +495,7 @@
           <div>
             <span class="kicker">AUTONOMOUS EVOLUTION LOOP · SQLITE-BACKED</span>
             <h3>It does not stop at one backtest.</h3>
-            <p>Every 30 minutes the research loop rotates cadences, audits an online RL-Hedge challenger against a walk-forward baseline, promotes or rejects it, tests derivatives / on-chain hypotheses and writes the result to the persistent ledger. A post-snapshot shadow replay re-scores the frozen champion every 12 hours on data no model ever saw.</p>
+            <p>A 1-minute intraday loop resolves 1m/5m/15m forecasts continuously while the scheduled evolution loop rotates cadences every 30 minutes, audits an online RL-Hedge challenger against a walk-forward baseline, promotes or demotes the live RL overlay from causal live evidence, tests derivatives / on-chain / order-book hypotheses and writes everything to SQLite. A post-snapshot shadow replay re-scores the frozen champion every 12 hours on data no model ever saw.</p>
           </div>
           <div class="evo-stats" id="evoStats"></div>
         </div>

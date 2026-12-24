@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS predictions (
   id TEXT PRIMARY KEY, role TEXT NOT NULL DEFAULT 'live_snapshot',
   symbol TEXT NOT NULL, hz TEXT NOT NULL, cadence TEXT, horizon_seconds INTEGER,
   issued_at INTEGER, resolves_at INTEGER, issued_price REAL, p_up REAL, p_static REAL,
+  p_rl_shadow REAL,
   direction TEXT, confidence REAL, model_version TEXT, exchange TEXT, sigma_move_bps REAL,
   scaled_logits_json TEXT, drivers_json TEXT, regime_json TEXT, experts_json TEXT,
   bucket INTEGER, status TEXT NOT NULL DEFAULT 'pending',
@@ -73,7 +74,8 @@ CREATE TABLE IF NOT EXISTS retrain_events (
   run_id TEXT, event_id TEXT, created_at INTEGER, cadence TEXT, hz TEXT,
   challenger TEXT, baseline_logloss REAL, challenger_logloss REAL,
   baseline_acc REAL, challenger_acc REAL, n_eval INTEGER, decision TEXT,
-  reason TEXT, metrics_json TEXT, PRIMARY KEY (run_id, event_id)
+  reason TEXT, metrics_json TEXT, source TEXT DEFAULT 'validation_walkforward',
+  PRIMARY KEY (run_id, event_id)
 );
 CREATE TABLE IF NOT EXISTS model_registry (
   model_version TEXT, cadence TEXT, hz TEXT, symbol TEXT, status TEXT,
@@ -115,8 +117,17 @@ def connect(path: Path | str | None = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(conn, table: str, col: str, decl: str):
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    if col not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    # Lightweight forward migrations for existing runtime ledgers.
+    _ensure_column(conn, "predictions", "p_rl_shadow", "REAL")
+    _ensure_column(conn, "retrain_events", "source", "TEXT DEFAULT 'validation_walkforward'")
     conn.execute("INSERT OR IGNORE INTO kv(key, value, updated_at) VALUES ('schema_version', ?, ?)",
                  (str(SCHEMA_VERSION), int(time.time() * 1000)))
     conn.commit()
@@ -168,7 +179,7 @@ def _pred_to_params(rec: dict, role: str, now: int):
         "cadence": rec.get("cadence") or rec.get("bucket_cadence"),
         "horizon_seconds": rec.get("horizon_seconds"), "issued_at": rec.get("issued_at"),
         "resolves_at": rec.get("resolves_at"), "issued_price": rec.get("issued_price"),
-        "p_up": rec.get("p_up"), "p_static": rec.get("p_static"),
+        "p_up": rec.get("p_up"), "p_static": rec.get("p_static"), "p_rl_shadow": rec.get("p_rl_shadow"),
         "direction": rec.get("direction"), "confidence": rec.get("confidence"),
         "model_version": rec.get("model_version") or rec.get("model") or "v1.0",
         "exchange": rec.get("exchange"), "sigma_move_bps": rec.get("sigma_move_bps"),
@@ -186,7 +197,7 @@ def _pred_to_params(rec: dict, role: str, now: int):
 
 PRED_COLS = [
     "id", "role", "symbol", "hz", "cadence", "horizon_seconds", "issued_at", "resolves_at",
-    "issued_price", "p_up", "p_static", "direction", "confidence", "model_version", "exchange",
+    "issued_price", "p_up", "p_static", "p_rl_shadow", "direction", "confidence", "model_version", "exchange",
     "sigma_move_bps", "scaled_logits_json", "drivers_json", "regime_json", "experts_json",
     "bucket", "status", "resolve_price", "outcome", "correct", "actual_return", "resolved_at",
     "resolve_source", "rl_weights_json", "rl_updates", "created_at", "updated_at",
@@ -246,6 +257,16 @@ def load_live_state(conn) -> dict | None:
     return {"latest": latest, "pending": pending, "history": history}
 
 
+def load_pending_for(conn, hzs):
+    qs = ",".join("?" * len(hzs))
+    return [row_to_pred(r) for r in conn.execute(
+        f"SELECT * FROM predictions WHERE role='live_snapshot' AND status='pending' AND hz IN ({qs}) ORDER BY issued_at", tuple(hzs))]
+
+
+def prediction_exists(conn, pid: str) -> bool:
+    return conn.execute("SELECT 1 FROM predictions WHERE id=? LIMIT 1", (pid,)).fetchone() is not None
+
+
 def save_latest(conn, latest: dict, now: int):
     for sym, hzmap in latest.items():
         for hz, rec in hzmap.items():
@@ -302,30 +323,40 @@ def load_all_rl_policies(conn) -> dict:
 
 
 def apply_new_resolutions_to_rl(conn, model_version="v1.1-rl") -> int:
-    """Update RL-Hedge policies from newly resolved live predictions with logits."""
-    rows = conn.execute(
-        "SELECT * FROM predictions WHERE role='live_snapshot' AND status='resolved' AND rl_applied=0 "
-        "AND scaled_logits_json IS NOT NULL ORDER BY resolved_at, id").fetchall()
-    updated = 0
-    cache = {}
-    for r in rows:
-        sym, hz = r["symbol"], r["hz"]
-        key = (sym, hz)
-        if key not in cache:
-            pr = conn.execute("SELECT * FROM rl_policies WHERE symbol=? AND hz=?", (sym, hz)).fetchone()
-            cache[key] = row_to_policy(pr) if pr else None
-        pol = cache[key]
-        z = _loads(r["scaled_logits_json"])
-        y = 1.0 if (r["outcome"] == "UP") else 0.0
-        if pol is not None and z is not None and len(z) == len(pol["weights"]):
-            # Update even disabled policies opportunistically? Only update existing policies.
-            pol = rl.update_policy(pol, z, y)
-            cache[key] = pol
-            upsert_rl_policy(conn, pol)
-            updated += 1
-        conn.execute("UPDATE predictions SET rl_applied=1 WHERE id=?", (r["id"],))
-    conn.commit()
-    return updated
+    """Update RL-Hedge policies from newly resolved live predictions with logits.
+
+    Uses BEGIN IMMEDIATE so concurrent full and intraday loops cannot apply the
+    same resolved observation twice.
+    """
+    if conn.in_transaction:
+        conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        rows = conn.execute(
+            "SELECT * FROM predictions WHERE role='live_snapshot' AND status='resolved' AND rl_applied=0 "
+            "AND scaled_logits_json IS NOT NULL ORDER BY resolved_at, id").fetchall()
+        updated = 0
+        cache = {}
+        for r in rows:
+            sym, hz = r["symbol"], r["hz"]
+            key = (sym, hz)
+            if key not in cache:
+                pr = conn.execute("SELECT * FROM rl_policies WHERE symbol=? AND hz=?", (sym, hz)).fetchone()
+                cache[key] = row_to_policy(pr) if pr else None
+            pol = cache[key]
+            z = _loads(r["scaled_logits_json"])
+            y = 1.0 if (r["outcome"] == "UP") else 0.0
+            if pol is not None and z is not None and len(z) == len(pol["weights"]):
+                pol = rl.update_policy(pol, z, y)
+                cache[key] = pol
+                upsert_rl_policy(conn, pol)
+                updated += 1
+            conn.execute("UPDATE predictions SET rl_applied=1 WHERE id=?", (r["id"],))
+        conn.commit()
+        return updated
+    except Exception:
+        conn.rollback()
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -454,10 +485,11 @@ def save_retrain_events(conn, run_id: str, events: list, now: int | None = None)
     for i, e in enumerate(events):
         eid = e.get("id") or f"RT-{i+1:03d}"
         metrics = {k: v for k, v in e.items() if k not in ("cadence", "hz", "challenger", "baseline_logloss", "challenger_logloss", "baseline_acc", "challenger_acc", "n_eval", "decision", "reason")}
-        conn.execute("INSERT OR REPLACE INTO retrain_events(run_id, event_id, created_at, cadence, hz, challenger, baseline_logloss, challenger_logloss, baseline_acc, challenger_acc, n_eval, decision, reason, metrics_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        source = e.get("source") or "validation_walkforward"
+        conn.execute("INSERT OR REPLACE INTO retrain_events(run_id, event_id, created_at, cadence, hz, challenger, baseline_logloss, challenger_logloss, baseline_acc, challenger_acc, n_eval, decision, reason, metrics_json, source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                      (run_id, eid, now, e.get("cadence"), e.get("hz"), e.get("challenger"),
                       e.get("baseline_logloss"), e.get("challenger_logloss"), e.get("baseline_acc"),
-                      e.get("challenger_acc"), e.get("n_eval"), e.get("decision"), e.get("reason"), _dumps(metrics)))
+                      e.get("challenger_acc"), e.get("n_eval"), e.get("decision"), e.get("reason"), _dumps(metrics), source))
 
 
 def register_model(conn, model_version, cadence, hz, symbol, status, metrics=None, notes=""):

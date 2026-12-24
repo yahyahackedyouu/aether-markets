@@ -111,6 +111,57 @@ class TestDatabaseAndEvolution(unittest.TestCase):
         # zero updates => exact prior
         self.assertTrue((rl.hedge_weights(prior, losses, 0) == np.asarray(prior)).all())
 
+    def test_live_evidence_promotes_and_demotes_rl_overlay(self):
+        import tempfile
+        from engine import db as DB
+        from engine.evolve import live_evidence_decisions
+        with tempfile.TemporaryDirectory() as td:
+            conn = DB.connect(Path(td) / "test.db"); DB.init_db(conn)
+            DB.ensure_rl_policy(conn, "BTCUSDT", "1m", "1m", [0.03] * 7); conn.commit()
+            enabled = set()
+
+            def add_rows(start_i, n, shadow_better: bool):
+                for i in range(start_i, start_i + n):
+                    y_up = (i % 2 == 0)
+                    p_static = 0.52
+                    if shadow_better:
+                        p_shadow = 0.85 if y_up else 0.15
+                    else:
+                        p_shadow = 0.15 if y_up else 0.85
+                    rec = {"id": f"live-{i}", "symbol": "BTCUSDT", "hz": "1m", "cadence": "1m",
+                           "horizon_seconds": 60, "issued_at": 1_000_000 + i * 60_000,
+                           "resolves_at": 1_060_000 + i * 60_000, "issued_price": 100.0,
+                           "p_up": p_shadow, "p_static": p_static, "p_rl_shadow": p_shadow,
+                           "direction": "UP" if p_shadow >= 0.5 else "DOWN",
+                           "confidence": max(p_shadow, 1 - p_shadow), "outcome": "UP" if y_up else "DOWN",
+                           "correct": (p_shadow >= 0.5) == y_up, "actual_return": 0.001 if y_up else -0.001,
+                           "resolved_at": 1_060_000 + i * 60_000, "resolve_price": 100.0 + (0.1 if y_up else -0.1)}
+                    DB.save_prediction(conn, rec, role="live_snapshot", now=i + 1)
+                conn.commit()
+
+            add_rows(0, 180, True)
+            enabled, events, hyps = live_evidence_decisions(conn, enabled, min_promote=150, min_demote=80)
+            ev = [e for e in events if e["hz"] == "1m"][0]
+            self.assertEqual(ev["decision"], "promote_live")
+            self.assertIn("1m:1m", enabled)
+            self.assertEqual(conn.execute("SELECT enabled FROM rl_policies WHERE symbol='BTCUSDT' AND hz='1m'").fetchone()[0], 1)
+            add_rows(180, 140, False)
+            enabled, events, hyps = live_evidence_decisions(conn, enabled, min_promote=150, min_demote=80)
+            ev = [e for e in events if e["hz"] == "1m"][0]
+            self.assertEqual(ev["decision"], "demote_live")
+            self.assertNotIn("1m:1m", enabled)
+            self.assertEqual(conn.execute("SELECT enabled FROM rl_policies WHERE symbol='BTCUSDT' AND hz='1m'").fetchone()[0], 0)
+            conn.close()
+
+    def test_intraday_bucket_schedule(self):
+        from engine.live_cycle import snapshot_bucket
+        self.assertEqual(snapshot_bucket("1m"), 60)
+        self.assertEqual(snapshot_bucket("15m"), 60)
+        self.assertEqual(snapshot_bucket("30m"), 300)
+        self.assertEqual(snapshot_bucket("1h"), 300)
+        self.assertEqual(snapshot_bucket("24h"), 900)
+        self.assertEqual(snapshot_bucket("7d"), 21600)
+
     def test_evolution_artifacts_if_present(self):
         docs = ROOT / "docs" / "data"
         if not (docs / "evolution.json").exists():
@@ -133,9 +184,9 @@ class TestDatabaseAndEvolution(unittest.TestCase):
                 self.assertEqual(mixed, 2, "5m replay outcomes should contain both UP and DOWN")
             finally:
                 conn.close()
-        # No cell may be promoted on overlapping-label validation. 1h (3d/7d) audits must be skipped.
+        # No cell may be promoted on overlapping-label *validation*. 1h (3d/7d) validation audits must be skipped.
         for ev in e["retrain_events"]:
-            if ev["cadence"] == "1h":
+            if ev["cadence"] == "1h" and ev.get("source") != "live_ledger":
                 self.assertIn(ev["decision"], ("skipped_overlap", "demote"))
 
     def test_macro_backward_asof(self):

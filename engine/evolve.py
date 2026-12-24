@@ -41,7 +41,8 @@ import pandas as pd  # noqa: E402
 EVOLVE_INTERVAL_DEFAULT = 1800
 REPLAY_INTERVAL_MS = 12 * 3600 * 1000
 FAMILY_PREFIX = {"rl_allocator": "RL", "derivatives_flow": "DV", "onchain_macro": "OC",
-                 "live_tracking": "LV", "research_scan": "RS", "orderbook_micro": "OB"}
+                 "live_tracking": "LV", "research_scan": "RS", "orderbook_micro": "OB",
+                 "live_rl_promotion": "LP", "live_altdata": "LA"}
 
 
 def _logloss(p, y):
@@ -415,6 +416,167 @@ def orderbook_hypotheses(conn, min_pairs=60):
     return out
 
 
+def live_evidence_decisions(conn, enabled_cells, min_promote=150, min_demote=80):
+    """Automatic promotion/demotion of the RL overlay from the live causal ledger.
+
+    Every live snapshot stores p_static (champion), p_up (served) and
+    p_rl_shadow (causal RL-Hedge probability computed at issuance from policy
+    state updated only with previously resolved outcomes). Once enough live
+    outcomes exist, a cell is promoted if the shadow RL probabilities beat the
+    static champion in live log loss with p<0.01 and non-inferior accuracy;
+    an active cell is demoted if live evidence turns significantly negative.
+    """
+    rows = conn.execute(
+        "SELECT symbol, hz, cadence, p_static, p_rl_shadow, p_up, outcome, resolved_at "
+        "FROM predictions WHERE role='live_snapshot' AND status='resolved' AND outcome IS NOT NULL "
+        "AND p_static IS NOT NULL AND p_rl_shadow IS NOT NULL ORDER BY resolved_at").fetchall()
+    by_cell = defaultdict(list)
+    for r in rows:
+        cad = r["cadence"] or "1m"
+        by_cell[(cad, r["hz"])].append(r)
+    events, hyps = [], []
+    for (cad, hz), rr in sorted(by_cell.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        n = len(rr)
+        if n < 20:
+            continue
+        y = np.asarray([1.0 if r["outcome"] == "UP" else 0.0 for r in rr])
+        ps = np.clip(np.asarray([float(r["p_static"]) for r in rr]), 1e-6, 1 - 1e-6)
+        psh = np.clip(np.asarray([float(r["p_rl_shadow"]) for r in rr]), 1e-6, 1 - 1e-6)
+        ll_s = -(y * np.log(ps) + (1 - y) * np.log(1 - ps))
+        ll_sh = -(y * np.log(psh) + (1 - y) * np.log(1 - psh))
+        diff = ll_s - ll_sh  # positive: RL shadow better
+        mean_d = float(diff.mean())
+        p_greater = float(stats.ttest_1samp(diff, 0.0, alternative="greater").pvalue) if len(diff) > 2 and np.std(diff) > 0 else 1.0
+        p_less = float(stats.ttest_1samp(diff, 0.0, alternative="less").pvalue) if len(diff) > 2 and np.std(diff) > 0 else 1.0
+        acc_s = float(((ps >= 0.5).astype(int) == y.astype(int)).mean())
+        acc_sh = float(((psh >= 0.5).astype(int) == y.astype(int)).mean())
+        key = f"{cad}:{hz}"
+        was = key in enabled_cells
+        if was:
+            if n >= min_demote and mean_d < -0.002 and p_less < 0.05:
+                enabled_cells.discard(key); decision = "demote_live"
+                reason = f"Live evidence negative: RL-shadow log-loss delta {mean_d:+.5f} (p_less={p_less:.2g}) over {n} resolved live forecasts"
+            else:
+                decision = "retain_live"
+                reason = f"RL overlay active; live delta {mean_d:+.5f} over {n} resolved (no demotion trigger)"
+        else:
+            if n >= min_promote and mean_d > 0.0005 and p_greater < 0.01 and acc_sh >= acc_s - 0.002:
+                enabled_cells.add(key); decision = "promote_live"
+                reason = f"Live evidence positive: RL-shadow improves log loss by {mean_d:+.5f}/forecast (p={p_greater:.2g}, n={n}), accuracy {acc_sh*100:.2f}% vs {acc_s*100:.2f}%"
+            else:
+                decision = "live_observe"
+                reason = f"Observing live evidence: n={n}, RL-shadow log-loss delta {mean_d:+.5f}, p={p_greater:.2g}"
+        conn.execute("UPDATE rl_policies SET enabled=? WHERE cadence=? AND hz=?", (1 if key in enabled_cells else 0, cad, hz))
+        ev = {
+            "id": f"LIVE-{cad}-{hz}", "cadence": cad, "hz": hz, "challenger": "rl_hedge_online",
+            "baseline_logloss": float(ll_s.mean()), "challenger_logloss": float(ll_sh.mean()),
+            "baseline_acc": acc_s, "challenger_acc": acc_sh, "n_eval": int(n),
+            "decision": decision, "reason": reason, "source": "live_ledger",
+            "logloss_improvement": mean_d, "accuracy_improvement": acc_sh - acc_s,
+            "p_value": p_greater, "cells": len({r["symbol"] for r in rr}),
+        }
+        events.append(ev)
+        DB.register_model(conn, "v1.1-rl", cad, hz, "*",
+                          decision, ev, "live-evidence promotion/demotion audit")
+        hyps.append({
+            "family": "live_rl_promotion",
+            "hypothesis": f"Live causal RL-shadow probabilities beat the static champion in log loss at {hz} ({cad} cadence).",
+            "scope": f"live ledger · {n} resolved forecasts · {ev['cells']} coins · decision {decision}",
+            "n": int(n),
+            "metric_label": f"live log-loss delta {mean_d:+.5f} · acc delta {(acc_sh-acc_s)*100:+.2f} pp · {decision}",
+            "metric_value": mean_d, "p_value": p_greater,
+            "extra": {"cadence": cad, "hz": hz, "decision": decision, "source": "live_ledger"},
+        })
+    conn.commit()
+    return enabled_cells, events, hyps
+
+
+def live_altdata_hypotheses(conn, min_n=140, max_out=6):
+    """Re-audit order-book and derivatives features against resolved live forecasts.
+
+    Snapshots are attached with a strict backward as-of join (latest snapshot
+    observed at or before forecast issuance), so no future order-book or
+    positioning information can enter the feature. First half selects sign,
+    later half evaluates balanced accuracy.
+    """
+    preds = pd.read_sql_query(
+        "SELECT id, symbol, hz, issued_at, outcome FROM predictions WHERE role='live_snapshot' "
+        "AND status='resolved' AND outcome IS NOT NULL AND issued_at IS NOT NULL", conn)
+    if len(preds) < min_n:
+        return []
+    ob = pd.read_sql_query("SELECT ts, symbol, imbalance AS book_imb, notional_imbalance AS book_notional, "
+                           "spread_bps AS book_spread FROM orderbook_snapshots ORDER BY ts", conn)
+    dv = pd.read_sql_query("SELECT ts, symbol, open_interest, long_short_ratio, top_account_long, "
+                           "top_position_ratio, taker_ratio, global_long_short FROM derivatives_snapshots ORDER BY ts", conn)
+    if len(ob) == 0 and len(dv) == 0:
+        return []
+    preds = preds.sort_values("issued_at").reset_index(drop=True)
+    merged = preds.copy()
+    if len(ob):
+        ob = ob.sort_values("ts")
+        merged = pd.merge_asof(merged.sort_values("issued_at"), ob, left_on="issued_at", right_on="ts",
+                               by="symbol", direction="backward", tolerance=3600_000)
+        merged = merged.drop(columns=["ts"], errors="ignore")
+    if len(dv):
+        dv = dv.sort_values(["symbol", "ts"]).copy()
+        dv["oi_chg"] = dv.groupby("symbol")["open_interest"].pct_change(fill_method=None).clip(-0.3, 0.3)
+        dv = dv.sort_values("ts")
+        merged = pd.merge_asof(merged.sort_values("issued_at"), dv, left_on="issued_at", right_on="ts",
+                               by="symbol", direction="backward", tolerance=3600_000)
+        merged = merged.drop(columns=["ts"], errors="ignore")
+    merged["y"] = (merged["outcome"] == "UP").astype(float)
+    feats = ["book_imb", "book_notional", "book_spread", "taker_ratio", "long_short_ratio",
+             "top_position_ratio", "global_long_short", "oi_chg"]
+    cands = []
+    for feat in feats:
+        if feat not in merged.columns:
+            continue
+        for hz in ["1m", "5m", "15m", "30m", "1h", "2h", "4h"]:
+            sub = merged[(merged["hz"] == hz)][["issued_at", "y", feat]].dropna()
+            if len(sub) < min_n:
+                continue
+            # aggregate duplicate feature values within a minute? rows are distinct snapshots; fine
+            cut_t = sub["issued_at"].median()
+            tr = sub[sub["issued_at"] <= cut_t]; ev = sub[sub["issued_at"] > cut_t]
+            if len(tr) < 35 or len(ev) < 35:
+                continue
+            xt = tr[feat].to_numpy(float); yt = tr["y"].to_numpy(float)
+            xe = ev[feat].to_numpy(float); ye = ev["y"].to_numpy(float)
+            if np.std(xt) < 1e-12 or np.std(xe) < 1e-12 or len(set(yt)) < 2:
+                continue
+            ic = float(np.corrcoef(xt, yt)[0, 1])
+            if not np.isfinite(ic):
+                continue
+            pred = (np.sign(ic) * xe) > 0
+            n = len(ye); nu = int(ye.sum()); nd = n - nu
+            if nu < 8 or nd < 8:
+                continue
+            ru = float(pred[ye == 1].mean()); rd = float((~pred[ye == 0]).mean())
+            bal = 0.5 * (ru + rd); se = 0.5 * math.sqrt(ru * (1 - ru) / nu + rd * (1 - rd) / nd)
+            p = float(stats.norm.sf((bal - 0.5) / (se + 1e-12)))
+            base = max(nu, nd) / n; raw = float((pred == ye.astype(bool)).mean())
+            is_book = feat.startswith("book_")
+            cands.append({
+                "family": "live_altdata",
+                "hypothesis": f"Live {'order-book' if is_book else 'derivatives'} feature `{feat}` shows balanced skill at {hz} on resolved live forecasts.",
+                "scope": f"live ledger · {hz} · backward as-of snapshot join · train sign → later-half eval (n_eval={n})",
+                "n": int(n),
+                "metric_label": f"balanced {bal*100:.2f}% ({bal*100-50:+.2f} pp) · raw {raw*100:.2f}% vs base {base*100:.2f}% · train corr {ic:+.3f}",
+                "metric_value": round(bal - 0.5, 6), "p_value": p,
+                "extra": {"feature": feat, "hz": hz, "train_corr": round(ic, 5), "source": "live_ledger_asof"},
+            })
+    cands.sort(key=lambda h: -abs(h["extra"]["train_corr"]))
+    # dedupe: max one hypothesis per feature to encourage breadth
+    out, seen = [], set()
+    for h in cands:
+        if h["extra"]["feature"] in seen:
+            continue
+        seen.add(h["extra"]["feature"]); out.append(h)
+        if len(out) >= max_out:
+            break
+    return out
+
+
 def _normalize_alt(h):
     d = {k: v for k, v in h.items() if k != "extra"}
     if "extra" in h:
@@ -456,6 +618,10 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
     # live paper summary from DB
     paper_live = DB.paper_summary_from_trades(conn, "live")
     paper_replay = DB.paper_summary_from_trades(conn, "replay")
+    pending_by_hz = {}
+    for r in conn.execute("SELECT hz, COUNT(*) n, MIN(resolves_at) next_resolve FROM predictions "
+                          "WHERE role='live_snapshot' AND status='pending' GROUP BY hz ORDER BY hz"):
+        pending_by_hz[r["hz"]] = {"pending": int(r["n"]), "next_resolves_at": r["next_resolve"]}
     # alt data latest counts
     alt_new = [h for h in new_hyps if h["family"] in ("derivatives_flow", "onchain_macro")]
     out = {
@@ -470,7 +636,8 @@ def build_evolution_export(conn, run_meta, new_hyps, events, rl_summary, alt_sum
         "research": {"n_hypotheses": len(new_hyps), "n_supported": sum(h["verdict"] == "supported" for h in new_hyps),
                      "hypotheses": hyp_rows, "runs": run_rows},
         "live": {"updated_at": live_doc.get("updated_at"), "meta": live_doc.get("meta"),
-                 "metrics": live_doc.get("metrics"), "paper": paper_live},
+                 "metrics": live_doc.get("metrics"), "paper": paper_live,
+                 "pending_by_hz": pending_by_hz},
         "shadow_replay": replay, "shadow_replay_paper": paper_replay,
         "altdata": alt_summary,
         "latest_derivatives_hypotheses": [h for h in alt_new if h["family"] == "derivatives_flow"][:12],
@@ -536,15 +703,27 @@ def run_evolve(trigger="manual", db_path=None, force_cadence=None, skip_altdata=
             print("[evolve] orderbook research skipped:", exc, flush=True)
             alt_summary["orderbook"] = 0
 
-    # 3) Live-ledger hypotheses
+    # 3) Live-evidence RL promotion/demotion + live-ledger hypotheses
+    enabled_cells, live_rl_events, live_rl_hyps = live_evidence_decisions(conn, enabled_cells)
+    DB.kv_set(conn, "rl_enabled_cells", sorted(enabled_cells))
+    if live_rl_events:
+        DB.save_retrain_events(conn, run_id, live_rl_events)
+        conn.commit()
     state = DB.load_live_state(conn) or {"history": []}
     live_hyps = live_ledger_hypotheses(conn, state.get("history", []))
+    live_alt_hyps = []
+    if not skip_altdata:
+        try:
+            live_alt_hyps = live_altdata_hypotheses(conn)
+        except Exception as exc:
+            print("[evolve] live altdata audit skipped:", exc, flush=True)
 
-    all_hyps = rl_hyps + alt_hyps + ob_hyps + live_hyps
+    all_hyps = rl_hyps + alt_hyps + ob_hyps + live_hyps + live_rl_hyps + live_alt_hyps
     all_hyps = _bh(all_hyps)
     summary = {"cadence": cadence, "slot": slot,
                "families": {fam: sum(1 for h in all_hyps if h["family"] == fam) for fam in set(h["family"] for h in all_hyps)},
-               "rl_audit": rl_summary, "altdata": alt_summary}
+               "rl_audit": rl_summary, "altdata": alt_summary,
+               "live_rl_decisions": [f"{e['cadence']}:{e['hz']}:{e['decision']}" for e in live_rl_events]}
     DB.save_research_run(conn, run_id, trigger, cadence, all_hyps, summary, now=now)
     DB.kv_set(conn, "evolve_slot", slot + 1)
     DB.kv_set(conn, "last_evolve_at", now)
@@ -555,7 +734,8 @@ def run_evolve(trigger="manual", db_path=None, force_cadence=None, skip_altdata=
                 "started_at_ms": now, "seconds": round(time.time() - t0, 1),
                 "n_hypotheses": len(all_hyps),
                 "n_supported": sum(1 for h in all_hyps if h["verdict"] == "supported"),
-                "families": summary["families"]}
+                "families": summary["families"],
+                "live_rl_decisions": [f"{e['cadence']}:{e['hz']}:{e['decision']}" for e in live_rl_events]}
     out = build_evolution_export(conn, run_meta, all_hyps, events, rl_summary, alt_summary)
     conn.close()
     print(f"[evolve] done in {time.time()-t0:.1f}s | hypotheses={len(all_hyps)} supported={run_meta['n_supported']} | "

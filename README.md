@@ -17,7 +17,8 @@ AETHER is an autonomous, strictly out-of-sample crypto prediction platform spann
 | Server Deep Ensemble | 7 base experts on 72-75 features + per-coin convex balanced stacker, refreshed every 5 minutes by the autonomous live cycle (local scheduled task here; GitHub Actions template included) |
 | Live ledger | Exact-close resolution, snapshot cohorts (intraday 5m / swing 15m-1h / long 6h), live accuracy, Brier, balanced accuracy and fee-aware paper trading |
 | Persistence | **SQLite (`data/aether.db`, WAL)** as durable system of record: live forecasts, resolutions, paper trades, equity snapshots, hypotheses, retrain events, model registry, RL policies, derivatives/order-book snapshots, shadow replay |
-| Autonomous evolution | `engine/evolve.py` every 30 minutes: walk-forward RL-Hedge challenger audit -> promote/reject/demote; derivatives & on-chain hypothesis batch; live-ledger hypotheses; Benjamini-Hochberg FDR; DB + `docs/data/evolution.json` |
+| Autonomous evolution | `engine/evolve.py` every 30 minutes: walk-forward RL-Hedge challenger audit + automatic live-evidence promotion/demotion; derivatives, on-chain, order-book & live-ledger hypotheses; Benjamini-Hochberg FDR; DB + `docs/data/evolution.json` |
+| 1-minute intraday loop | `engine/live_intraday.py` snapshots and resolves 1m/5m/15m forecasts across all 20 coins every minute, directly against SQLite, updating RL-Hedge policy state from each realized outcome |
 | Alternative data | Binance USD-M open interest, top-trader account/position long-short ratios, taker buy/sell ratio, global long-short ratio, liquidation-cascade proxy; DeFiLlama DeFi TVL & stablecoin supply; live order-book top-20 snapshots |
 | Shadow replay | `engine/replay.py` re-scores the frozen champion every 15 minutes over post-snapshot data (2026-12-23 onward): 16k+ resolved forecasts, separate from live |
 | Research lab | 496 static hypotheses + a continuously growing evolution batch in SQLite, all with Benjamini-Hochberg FDR control |
@@ -105,9 +106,10 @@ The lab keeps failures on the record: target 90 not achieved, class-drift caveat
 2. **Alternative-data hypotheses.** Derivatives-flow tests use pooled Binance USD-M positioning (OI change, top-account & top-position long/short ratios, taker ratio, global long/short, liquidation-cascade proxy) with train-period sign selection and a later 45% evaluation split. On-chain-macro tests use DeFiLlama DeFi TVL and stablecoin supply changes against next-day BTC/ETH/SOL direction. These are stored per run with FDR q-values.
 3. **Live-ledger hypotheses.** Live balanced accuracy per horizon, high- vs lower-confidence hit rates, and RL-overlay vs static champion log loss are recomputed from the complete SQLite ledger each run.
 4. **Promotion/demotion audit trail.** Every decision is written to `retrain_events` and `model_registry`; only promoted cells can change live probabilities (`v1.1-rl`). The dashboard renders the full trail in the **Autonomous Evolution Loop** panel.
-5. **Shadow replay.** Every 12 hours `engine/replay.py` re-scores the frozen v1.0 champion every 15 minutes on data after the 2026-12-23 00:00 UTC training snapshot, resolving against later closes and storing paper trades with 24 bps costs. It is explicitly labelled **post-snapshot shadow replay, not live**.
+5. **Automatic live-evidence promotion / demotion.** Every live forecast stores three probabilities: `p_static` (champion), `p_rl_shadow` (causal RL-Hedge policy updated only with *previously resolved* outcomes) and served `p_up`. Once at least 150 live outcomes exist for a cell, the RL overlay is promoted only if shadow probabilities beat static in live log loss (`p < 0.01`, non-inferior accuracy); an active overlay is demoted if 80+ live outcomes show significantly negative delta. Decisions are written to `retrain_events` / `model_registry` with `source=live_ledger`. Before the promotion gate the served probability remains `p_static`, so live evidence accumulates without risking the champion.
+6. **Shadow replay.** Every 12 hours `engine/replay.py` re-scores the frozen v1.0 champion every 15 minutes on data after the 2026-12-23 00:00 UTC training snapshot, resolving against later closes and storing paper trades with 24 bps costs. It is explicitly labelled **post-snapshot shadow replay, not live**.
 
-The live ledger is persisted in **SQLite (`data/aether.db`, WAL)** as the durable system of record (forecasts, resolutions, paper trades, equity snapshots, research runs, hypotheses, retrain events, model registry, RL policies, derivatives/order-book snapshots, replay runs). The static dashboard JSON is exported from the same state. Intraday horizons snapshot every 5 minutes so live history accumulates substantially faster than before.
+The live ledger is persisted in **SQLite (`data/aether.db`, WAL)** as the durable system of record (forecasts, resolutions, paper trades, equity snapshots, research runs, hypotheses, retrain events, model registry, RL policies, derivatives/order-book snapshots, replay runs). The static dashboard JSON is exported from the same state. Intraday horizons (1m/5m/15m) snapshot every minute through the fast intraday loop; 30m/1h every 5 minutes; 2h-24h every 15 minutes; 3d/7d every 6 hours. The full 5-minute cycle handles 30m-7d forecasts, derivatives/order-book capture, metrics, paper trades and JSON export.
 
 ## Deployment & autonomy
 
@@ -115,7 +117,7 @@ The live ledger is persisted in **SQLite (`data/aether.db`, WAL)** as the durabl
 - **Browser autonomy:** every visitor gets the Live Field Engine computing all 17 horizons from the exported CLM/QAI/DeepMLP weights on live WebSocket candles and order book — no server round trip required.
 - **Server Deep Ensemble tracking:** `engine/live_cycle.py` runs on a 5-minute cycle.
   - On this deployment the available GitHub OAuth token has `repo`, `gist`, `read:org` scopes but **not** the `workflow` scope, so GitHub refuses pushes that add `.github/workflows/*`. The ready-to-use workflows are stored in `automation/github-workflows/` instead.
-  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes and `evolve.py --if-due --interval 1800` while the user is logged in, stores everything in SQLite, exports `live.json` + `evolution.json`, and pushes to GitHub about every 10 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
+  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes and `evolve.py --if-due --interval 1800` while the user is logged in, stores everything in SQLite, exports `live.json` + `evolution.json`, and pushes to GitHub about every 10 minutes to respect GitHub Pages legacy build limits. A second task **AETHER Intraday Loop** runs `live_intraday.py` every minute to resolve 1m/5m/15m forecasts into SQLite. Remove them with `schtasks /Delete /TN "AETHER Live Cycle" /F` and `schtasks /Delete /TN "AETHER Intraday Loop" /F`.
   - To switch to cloud GitHub Actions when a `workflow`-scoped token is available: `mkdir -p .github/workflows && cp automation/github-workflows/*.yml .github/workflows/`, commit, push, and delete the local task.
 - **Exchange fallback:** Binance public API is primary; Coinbase candles are a normalized fallback (neutral taker flow when unavailable). OKX spot tickers are cached in the market snapshot as a third reference venue.
 - **Derivatives & order-book capture:** every live cycle stores 5m USD-M open-interest/positioning snapshots for the six majors and top-20 spot depth snapshots for all 20 coins in SQLite. Raw liquidation feeds are not freely available here, so the lab uses an explicit liquidation-cascade proxy (price drop + OI contraction).
@@ -142,8 +144,9 @@ python engine/report.py
 python engine/research.py
 
 # 4) Live cycle + autonomous evolution (SQLite-backed)
-python engine/live_cycle.py              # forecasts, resolutions, DB persistence, JSON export
-python engine/evolve.py --force          # RL audit + alt-data + live hypotheses + evolution.json
+python engine/live_cycle.py              # 5-min forecasts, resolutions, DB persistence, JSON export
+python engine/live_intraday.py           # 1-min intraday ledger (1m/5m/15m), DB only
+python engine/evolve.py --force          # RL audit + alt-data + order-book + live hypotheses + evolution.json
 python engine/replay.py                  # post-snapshot shadow replay paper trading
 # Scheduled task runs: live_cycle every 5m; evolve --if-due every 30m; replay every 12h
 
@@ -169,6 +172,7 @@ engine/
   report.py          aggregation, calibration, paper trading, target audit
   research.py        hypothesis registry + BH-FDR
   live_cycle.py      autonomous 5-minute forecast/resolution loop + SQLite persistence
+  live_intraday.py   1-minute intraday paper-trading ledger (1m/5m/15m)
   db.py              SQLite schema & helpers (predictions, trades, research, policies, snapshots)
   rl.py              RL-style exponentiated-gradient Hedge allocator with champion prior
   evolve.py          autonomous walk-forward retrain audit + research batch + promotion
@@ -178,6 +182,7 @@ engine/
   server.py          optional FastAPI wrapper
 scripts/
   live_daemon.ps1    scheduled task: live cycle -> evolve -> cadence-limited commit/push
+  run_intraday.cmd   scheduled task wrapper for the 1-minute intraday loop
 docs/
   index.html, styles.css, js/{app,field,charts}.js
   data/              generated artifacts served statically (incl. evolution.json)

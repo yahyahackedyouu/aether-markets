@@ -95,107 +95,126 @@ def drivers_for(art, row, p_up):
 
 
 def snapshot_bucket(hz: str) -> int:
-    """Cohort cadence. Intraday horizons snapshot every 5 minutes (matching the
-    live cycle) to accumulate substantial resolved paper-trading history."""
+    """Cohort cadence.
+
+    * 1m / 5m / 15m: every minute (fast intraday loop + full cycle)
+    * 30m / 1h: every 5 minutes (full cycle)
+    * 2h / 4h / 8h / 12h / 24h: every 15 minutes (full cycle)
+    * 3d / 7d: every 6 hours
+    """
     h = HORIZON_SECONDS[hz]
+    if h <= 900:
+        return 60
     if h <= 3600:
         return 300
-    if h <= 14400:
-        return 900
     if h <= 86400:
-        return 3600
+        return 900
     return 21600
+
+
+def forecast_from_df(symbol: str, cadence: str, interval: str, df: pd.DataFrame, ex_name: str,
+                     cadence_arts: dict, snapshot: dict | None, rl_policies: dict | None,
+                     now: int, hz_filter: set | None = None):
+    """Compute the latest closed-bar forecasts for one symbol/cadence from a kline frame."""
+    if df is None or len(df) < 200:
+        return [], None
+    df = df[df["close_time"] <= now].reset_index(drop=True)
+    if len(df) < 200:
+        return [], None
+    df = df.copy()
+    df["symbol"] = symbol
+    df = attach_macro(df, cadence)
+    fng = (snapshot or {}).get("fng")
+    if fng:
+        df.loc[df.index[-1], "fng_c"] = max(-1.0, min(1.0, (fng["value"] - 50.0) / 50.0))
+        prev = fng.get("prev")
+        if prev is not None:
+            df.loc[df.index[-1], "fng_chg"] = max(-1.0, min(1.0, (fng["value"] - prev) / 100.0))
+    fr = ((snapshot or {}).get("funding") or {}).get(symbol)
+    if fr and "fundingRate" in fr:
+        df.loc[df.index[-1], "funding_bps"] = max(-25.0, min(25.0, fr["fundingRate"] * 10_000.0))
+    names, X = compute_features(df, cadence)
+    last = len(df) - 1
+    ot = int(df["open_time"].iloc[-1])
+    close = float(df["close"].iloc[-1])
+    cadence_ms = 60_000 if interval == "1m" else 3_600_000
+    issued_at = ot + cadence_ms
+    last_price = close if interval == "1m" else None
+    feats = {n: float(X[last, i]) for i, n in enumerate(names)}
+    obs = []
+    for hz, art in cadence_arts.items():
+        if hz_filter is not None and hz not in hz_filter:
+            continue
+        h = HORIZON_SECONDS[hz]
+        logits = compute_logits(art, X[last:last + 1])
+        meta = art["meta"].get(symbol)
+        if meta is None:
+            continue
+        logit_static = float(apply_meta(meta, logits, None)[0])
+        mean = np.asarray(meta["mean"], dtype=np.float32)
+        scale = np.asarray(meta["scale"], dtype=np.float32)
+        scaled = ((logits[0] - mean) / scale).astype(np.float32)
+        pol = (rl_policies or {}).get((symbol, hz))
+        weights_ok = bool(pol and len(pol.get("weights", [])) == len(scaled))
+        p_static = float(sigmoid(logit_static))
+        if weights_ok:
+            logit_shadow = float(np.dot(scaled, np.asarray(pol["weights"], dtype=np.float32)))
+            p_shadow = float(sigmoid(logit_shadow))
+        else:
+            logit_shadow = logit_static
+            p_shadow = p_static
+        rl_used = bool(weights_ok and pol.get("enabled") and pol.get("n_updates", 0) > 0)
+        p_up = p_shadow if rl_used else p_static
+        model_version = "v1.1-rl" if rl_used else "v1.0"
+        direction = "UP" if p_up >= 0.5 else "DOWN"
+        conf = max(p_up, 1.0 - p_up)
+        resolves_at = issued_at + h * 1000
+        vol = float(feats.get("ewma_vol", 0.0) or 0.0)
+        h_bars = max(1, int(h / (60 if interval == "1m" else 3600)))
+        name, base = COIN_META.get(symbol, (symbol, symbol.replace("USDT", "")))
+        rec = {
+            "id": f"{symbol}-{hz}-{issued_at}",
+            "symbol": symbol, "name": name, "base": base, "exchange": ex_name,
+            "cadence": "1m" if interval == "1m" else "1h",
+            "hz": hz, "horizon_seconds": h,
+            "issued_at": issued_at, "resolves_at": resolves_at,
+            "issued_price": close, "p_up": round(p_up, 5), "p_static": round(p_static, 5),
+            "p_rl_shadow": round(p_shadow, 5),
+            "direction": direction, "confidence": round(conf, 5),
+            "sigma_move_bps": round(vol * math.sqrt(h_bars) * 10_000.0, 2),
+            "model": f"AETHER Deep Ensemble {model_version}",
+            "model_version": model_version,
+            "scaled_logits": [round(float(x), 5) for x in scaled],
+            "rl_weights": ([round(float(x), 5) for x in pol["weights"]] if rl_used else None),
+            "rl_updates": int(pol["n_updates"]) if pol else 0,
+            "drivers": drivers_for(art, X[last], p_up),
+            "regime": {
+                "vol_ratio": round(feats.get("vol_ratio", 0.0), 3),
+                "hurst_60": round(feats.get("hurst_60", 0.5), 3),
+                "entropy_60": round(feats.get("entropy_60", 0.0), 3),
+                "taker_imb_20": round(feats.get("taker_imb_20", 0.0), 3),
+                "fng_c": round(feats.get("fng_c", 0.0), 3),
+            },
+        }
+        obs.append(rec)
+    return obs, last_price
 
 
 def predict_symbol(symbol: str, arts: dict, snapshot: dict, session=None, now: int | None = None, rl_policies: dict | None = None):
     """Return list of latest prediction dicts for one symbol (12 horizons)."""
     obs = []
-    dfs = {}
-    exchanges = {}
+    last_price = None
     for cadence, interval, limit in [("1m", "1m", 1600), ("1h", "1h", 620)]:
         try:
             df, ex = fetch_latest_klines(symbol, interval, limit, session)
-            ex_name = ex
         except Exception as exc:
             print(f"  [warn] {symbol} {interval} fetch failed: {exc}", flush=True)
             continue
-        # Drop the still-forming candle; predictions are made only on closed bars.
-        df = df[df["close_time"] <= now].reset_index(drop=True)
-        if len(df) < 200:
-            continue
-        df["symbol"] = symbol
-        df = attach_macro(df, cadence)
-        # Overlay freshest macro snapshot on the final closed bar (known at decision time).
-        fng = (snapshot or {}).get("fng")
-        if fng:
-            df.loc[df.index[-1], "fng_c"] = max(-1.0, min(1.0, (fng["value"] - 50.0) / 50.0))
-            prev = fng.get("prev")
-            if prev is not None:
-                df.loc[df.index[-1], "fng_chg"] = max(-1.0, min(1.0, (fng["value"] - prev) / 100.0))
-        fr = ((snapshot or {}).get("funding") or {}).get(symbol)
-        if fr and "fundingRate" in fr:
-            df.loc[df.index[-1], "funding_bps"] = max(-25.0, min(25.0, fr["fundingRate"] * 10_000.0))
-        names, X = compute_features(df, cadence)
-        last = len(df) - 1
-        ot = int(df["open_time"].iloc[-1])
-        close = float(df["close"].iloc[-1])
-        cadence_ms = 60_000 if interval == "1m" else 3_600_000
-        issued_at = ot + cadence_ms
-        # Headline market price uses the latest 1m close (already closed).
-        if interval == "1m":
-            last_price = close
-        feats = {n: float(X[last, i]) for i, n in enumerate(names)}
-        for hz, art in arts[cadence].items():
-            h = HORIZON_SECONDS[hz]
-            logits = compute_logits(art, X[last:last + 1])
-            meta = art["meta"].get(symbol)
-            if meta is None:
-                continue
-            logit_static = float(apply_meta(meta, logits, None)[0])
-            # Standardized expert logits are the RL-Hedge policy state (validation-scaled).
-            mean = np.asarray(meta["mean"], dtype=np.float32)
-            scale = np.asarray(meta["scale"], dtype=np.float32)
-            scaled = ((logits[0] - mean) / scale).astype(np.float32)
-            pol = (rl_policies or {}).get((symbol, hz))
-            rl_used = bool(pol and pol.get("enabled") and pol.get("n_updates", 0) > 0 and len(pol.get("weights", [])) == len(scaled))
-            if rl_used:
-                logit_use = float(np.dot(scaled, np.asarray(pol["weights"], dtype=np.float32)))
-            else:
-                logit_use = logit_static
-            p_static = float(sigmoid(logit_static))
-            p_up = float(sigmoid(logit_use))
-            model_version = "v1.1-rl" if rl_used else "v1.0"
-            direction = "UP" if p_up >= 0.5 else "DOWN"
-            conf = max(p_up, 1.0 - p_up)
-            resolves_at = issued_at + h * 1000
-            vol = float(feats.get("ewma_vol", 0.0) or 0.0)
-            h_bars = max(1, int(h / (60 if interval == "1m" else 3600)))
-            name, base = COIN_META.get(symbol, (symbol, symbol.replace("USDT", "")))
-            rec = {
-                "id": f"{symbol}-{hz}-{issued_at}",
-                "symbol": symbol, "name": name, "base": base, "exchange": ex_name,
-                "cadence": "1m" if interval == "1m" else "1h",
-                "hz": hz, "horizon_seconds": h,
-                "issued_at": issued_at, "resolves_at": resolves_at,
-                "issued_price": close, "p_up": round(p_up, 5), "p_static": round(p_static, 5),
-                "direction": direction, "confidence": round(conf, 5),
-                "sigma_move_bps": round(vol * math.sqrt(h_bars) * 10_000.0, 2),
-                "model": f"AETHER Deep Ensemble {model_version}",
-                "model_version": model_version,
-                "scaled_logits": [round(float(x), 5) for x in scaled],
-                "rl_weights": ([round(float(x), 5) for x in pol["weights"]] if rl_used else None),
-                "rl_updates": int(pol["n_updates"]) if pol else 0,
-                "drivers": drivers_for(art, X[last], p_up),
-                "regime": {
-                    "vol_ratio": round(feats.get("vol_ratio", 0.0), 3),
-                    "hurst_60": round(feats.get("hurst_60", 0.5), 3),
-                    "entropy_60": round(feats.get("entropy_60", 0.0), 3),
-                    "taker_imb_20": round(feats.get("taker_imb_20", 0.0), 3),
-                    "fng_c": round(feats.get("fng_c", 0.0), 3),
-                },
-            }
-            obs.append(rec)
-    return obs, last_price if "last_price" in locals() else None
+        recs, lp = forecast_from_df(symbol, cadence, interval, df, ex, arts[cadence], snapshot, rl_policies, now)
+        obs.extend(recs)
+        if cadence == "1m" and lp is not None:
+            last_price = lp
+    return obs, last_price
 
 
 def _binomial_p(k: int, n: int) -> float:
