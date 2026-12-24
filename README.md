@@ -14,7 +14,7 @@ AETHER is an autonomous, strictly out-of-sample crypto prediction platform spann
 |---|---|
 | Frontend | Static single-page institutional dashboard (`docs/`) - vanilla ES modules, dependency-free canvas charts, custom design system |
 | Live Field Engine (browser) | Exported **CLM + QAI + DeepMLP** on 19 compact causal features across all 17 horizons. Seconds refresh every 5s from WebSocket 1s klines + live order book; minutes/hours/long refresh as candles close |
-| Server Deep Ensemble | 7 base experts on 72-75 features + per-coin convex balanced stacker, refreshed every 5 minutes by GitHub Actions |
+| Server Deep Ensemble | 7 base experts on 72-75 features + per-coin convex balanced stacker, refreshed every 5 minutes by the autonomous live cycle (local scheduled task here; GitHub Actions template included) |
 | Live ledger | Exact-close resolution, snapshot cohorts (5m/15m/1h/6h buckets), live accuracy, Brier, balanced accuracy and fee-aware paper trading |
 | Research lab | 496 hypotheses in 5 families with Benjamini-Hochberg FDR control; failures kept on the record |
 | Optional API | `engine/server.py` FastAPI wrapper exposing the same JSON artifacts and `/api/forecast/{symbol}/{hz}` |
@@ -99,7 +99,7 @@ The lab keeps failures on the record: target 90 not achieved, class-drift caveat
 - **Browser autonomy:** every visitor gets the Live Field Engine computing all 17 horizons from the exported CLM/QAI/DeepMLP weights on live WebSocket candles and order book — no server round trip required.
 - **Server Deep Ensemble tracking:** `engine/live_cycle.py` runs on a 5-minute cycle.
   - On this deployment the available GitHub OAuth token has `repo`, `gist`, `read:org` scopes but **not** the `workflow` scope, so GitHub refuses pushes that add `.github/workflows/*`. The ready-to-use workflows are stored in `automation/github-workflows/` instead.
-  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes while the user is logged in, stores forecasts/resolutions locally, and pushes to GitHub every ~15 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
+  - A registered Windows Scheduled Task named **AETHER Live Cycle** (`scripts/live_daemon.ps1`) runs `live_cycle.py` every 5 minutes while the user is logged in, stores forecasts/resolutions locally, and pushes to GitHub every ~10 minutes to respect GitHub Pages legacy build limits. Remove it with `schtasks /Delete /TN "AETHER Live Cycle" /F`.
   - To switch to cloud GitHub Actions when a `workflow`-scoped token is available: `mkdir -p .github/workflows && cp automation/github-workflows/*.yml .github/workflows/`, commit, push, and delete the local task.
 - **Exchange fallback:** Binance public API is primary; Coinbase candles are a normalized fallback (neutral taker flow when unavailable). OKX spot tickers are cached in the market snapshot as a third reference venue.
 
