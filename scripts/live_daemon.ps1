@@ -1,6 +1,6 @@
-# AETHER autonomous live cycle (local scheduled-task fallback).
+﻿# AETHER autonomous live cycle (local scheduled-task fallback).
 # Runs every 5 minutes while the user is logged in. It refreshes docs/data/live.json
-# locally on every run and pushes to GitHub every ~15 minutes so GitHub Pages legacy
+# locally on every run and pushes to GitHub every ~10 minutes so GitHub Pages legacy
 # builds stay under their soft hourly build limit. No secrets are stored in this file.
 $ErrorActionPreference = "Continue"
 $repo = Split-Path -Parent $PSScriptRoot
@@ -33,14 +33,15 @@ if ($LASTEXITCODE -ne 0) {
   $last = 0
   try { $last = [int](& $git log -1 --format=%ct -- "docs/data/live.json" 2>> $log) } catch { $last = 0 }
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-  if (($now - $last) -ge 900) {
+  if (($now - $last) -ge 600) {
     $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
     & $git commit -m "chore(live): autonomous cycle $stamp" *>> $log
     & $git pull --rebase --autostash origin main *>> $log
     & $git -c credential.helper= push origin main *>> $log
     Log "push attempt finished rc=$LASTEXITCODE"
   } else {
-    Log "cycle stored; push deferred to respect 15-minute cadence / Pages build limits"
+    Log "cycle stored; push deferred to respect 10-minute cadence / Pages build limits"
   }
 }
 Log "cycle end"
+
